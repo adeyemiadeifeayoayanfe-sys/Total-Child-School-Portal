@@ -3,6 +3,7 @@ import { AppError, NotFoundError, ForbiddenError, ConflictError, ValidationError
 import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
 import { checkAllBroadsheetsApproved } from './broadsheetService';
+import { getSchoolSettings, getGradingRules } from './settingsService';
 
 interface GenerateResultInput {
   student_id: string;
@@ -620,7 +621,92 @@ export async function getResultById(resultId: string) {
     throw new NotFoundError('Result not found');
   }
 
-  return result;
+  return enrichResultForReportCard(result);
+}
+
+async function getReportCardContext(classId: string, sessionId: string, termId: string) {
+  const [settings, termsResponse, classTeacherResponse, attendanceDaysResponse] = await Promise.all([
+    getSchoolSettings(),
+    supabaseAdmin.from('terms').select('id, name, start_date, end_date').eq('session_id', sessionId).order('start_date', { ascending: true }),
+    supabaseAdmin.from('teacher_class_assignments').select('teacher:teachers(profile:profiles(first_name, last_name))').eq('class_id', classId).eq('session_id', sessionId).eq('is_class_teacher', true).is('unassigned_at', null).maybeSingle(),
+    supabaseAdmin.from('attendance').select('attendance_date').eq('class_id', classId).eq('session_id', sessionId).eq('term_id', termId),
+  ]);
+  const terms = termsResponse.data || [];
+  const termIndex = terms.findIndex((item: any) => item.id === termId);
+  const nextTerm = termIndex >= 0 ? terms[termIndex + 1] : null;
+  const profile = (classTeacherResponse.data as any)?.teacher?.profile;
+  return {
+    settings,
+    next_term_start_date: nextTerm?.start_date || null,
+    class_teacher_name: [profile?.first_name, profile?.last_name].filter(Boolean).join(' '),
+    school_open_days: new Set((attendanceDaysResponse.data || []).map((item: any) => item.attendance_date)).size,
+  };
+}
+
+async function enrichResultForReportCard(result: any) {
+  const reportCard = await getReportCardContext(result.class_id, result.session_id, result.term_id);
+  return { ...result, report_card: reportCard };
+}
+
+export async function getClassReportCards(input: GenerateBulkResultInput) {
+  const [classResponse, sessionResponse, termResponse, enrollmentResponse, subjectResponse, scoresResponse, resultsResponse, assessmentsResponse, attendanceResponse, reportCard, gradingRules] = await Promise.all([
+    supabaseAdmin.from('classes').select('*').eq('id', input.class_id).single(),
+    supabaseAdmin.from('academic_sessions').select('*').eq('id', input.session_id).single(),
+    supabaseAdmin.from('terms').select('*').eq('id', input.term_id).eq('session_id', input.session_id).single(),
+    supabaseAdmin.from('enrollments').select('student:students(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
+    supabaseAdmin.from('class_subject_assignments').select('subject:subjects(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true),
+    supabaseAdmin.from('scores').select('*, subject:subjects(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+    supabaseAdmin.from('results').select('*, student:students(*), class:classes(*), session:academic_sessions(*), term:terms(*), scores:result_subjects(*, subject:subjects(*)), personal_assessment:personal_assessments(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+    supabaseAdmin.from('personal_assessments').select('*').eq('session_id', input.session_id).eq('term_id', input.term_id),
+    supabaseAdmin.from('attendance').select('student_id, status').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+    getReportCardContext(input.class_id, input.session_id, input.term_id),
+    getGradingRules(),
+  ]);
+  if (!classResponse.data || !sessionResponse.data || !termResponse.data) throw new NotFoundError('Class, session, or term not found');
+  if (enrollmentResponse.error || subjectResponse.error || scoresResponse.error || resultsResponse.error || assessmentsResponse.error || attendanceResponse.error) throw new AppError('Failed to prepare class report cards', 500);
+  const resultsByStudent = new Map((resultsResponse.data || []).map((item: any) => [item.student_id, item]));
+  const scoresByStudent = new Map<string, any[]>();
+  for (const savedScore of scoresResponse.data || []) scoresByStudent.set(savedScore.student_id, [...(scoresByStudent.get(savedScore.student_id) || []), savedScore]);
+  const assessmentsByStudent = new Map((assessmentsResponse.data || []).map((item: any) => [item.student_id, item]));
+  const attendanceByStudent = new Map<string, { days: number; present: number }>();
+  for (const record of attendanceResponse.data || []) {
+    const attendance = attendanceByStudent.get(record.student_id) || { days: 0, present: 0 };
+    attendance.days += 1;
+    if (record.status === 'present' || record.status === 'late') attendance.present += 1;
+    attendanceByStudent.set(record.student_id, attendance);
+  }
+  const subjects = (subjectResponse.data || []).map((item: any) => item.subject).filter(Boolean);
+  const cards = (enrollmentResponse.data || []).map((enrollment: any) => {
+    const student = enrollment.student;
+    const persisted = resultsByStudent.get(student.id);
+    if (persisted) return { ...persisted, report_card: reportCard };
+    const scoreBySubject = new Map((scoresByStudent.get(student.id) || []).map((item: any) => [item.subject_id, item]));
+    const previewScores = subjects.map((subject: any) => {
+      const saved = scoreBySubject.get(subject.id);
+      return saved ? { ...saved, subject } : { subject_id: subject.id, subject, test1: null, test2: null, test3: null, examination: null, total: null, percentage: null, grade: null };
+    });
+    const attendance = attendanceByStudent.get(student.id) || { days: 0, present: 0 };
+    return {
+      id: `preview:${student.id}:${input.term_id}`,
+      student_id: student.id,
+      class_id: input.class_id,
+      session_id: input.session_id,
+      term_id: input.term_id,
+      student,
+      class: classResponse.data,
+      session: sessionResponse.data,
+      term: termResponse.data,
+      scores: previewScores,
+      personal_assessment: assessmentsByStudent.get(student.id) || null,
+      attendance_days: attendance.days,
+      attendance_present: attendance.present,
+      term_average: null,
+      term_position: null,
+      status: 'in_progress',
+      report_card: reportCard,
+    };
+  }).sort((left: any, right: any) => `${left.student?.first_name || ''} ${left.student?.middle_name || ''} ${left.student?.last_name || ''}`.localeCompare(`${right.student?.first_name || ''} ${right.student?.middle_name || ''} ${right.student?.last_name || ''}`));
+  return { cards, grading_rules: gradingRules };
 }
 
 export async function getResults(filters?: {

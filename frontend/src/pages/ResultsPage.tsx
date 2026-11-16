@@ -9,7 +9,7 @@ import Modal from '../components/ui/Modal';
 import Card from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/Badge';
 import { formatStudentName } from '../utils/studentName';
-import { openPrintableDocument, reportCardDocument } from '../utils/printDocuments';
+import { openPrintableDocument, reportCardsDocument } from '../utils/printDocuments';
 export default function ResultsPage() {
   const { call } = useApi();
   const { showToast } = useToast();
@@ -20,9 +20,11 @@ export default function ResultsPage() {
   const [loading, setLoading] = useState(false);
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   const [showBulkGenerateModal, setShowBulkGenerateModal] = useState(false);
+  const [showClassDownloadModal, setShowClassDownloadModal] = useState(false);
   const [selectedResult, setSelectedResult] = useState<Result | null>(null);
   const [showResultDetail, setShowResultDetail] = useState(false);
   const [reportPreviewHtml, setReportPreviewHtml] = useState('');
+  const [classReportPreviewHtml, setClassReportPreviewHtml] = useState('');
   const [showRegenerateModal, setShowRegenerateModal] = useState(false);
   const [regenerateReason, setRegenerateReason] = useState('');
   const [sessions, setSessions] = useState<any[]>([]);
@@ -225,7 +227,7 @@ export default function ResultsPage() {
     }
     const rulesResult = await call('/settings/grading-rules');
     const gradeRules = rulesResult.success && Array.isArray(rulesResult.data) ? rulesResult.data : [];
-    if (!openPrintableDocument(reportCardDocument(result, gradeRules), 900, 1200)) {
+    if (!openPrintableDocument(reportCardsDocument([result], gradeRules), 900, 1200)) {
       showToast('error', 'Please allow pop-ups to print the report card');
     }
     return;
@@ -532,6 +534,26 @@ export default function ResultsPage() {
       printWindow!.print();
     }, 300);
   };
+  const previewClassReportCards = async () => {
+    if (!formData.class_id || !formData.session_id || !formData.term_id) {
+      showToast('error', 'Please select class, session, and term');
+      return;
+    }
+    setSubmitting(true);
+    const query = new URLSearchParams({ class_id: formData.class_id, session_id: formData.session_id, term_id: formData.term_id });
+    const result = await call(`/results/class-report-cards?${query.toString()}`);
+    if (result.success && result.data) {
+      const cards = result.data.cards || [];
+      if (!cards.length) showToast('error', 'No enrolled students were found for this class and session');
+      else {
+        setClassReportPreviewHtml(reportCardsDocument(cards, result.data.grading_rules || []));
+        setShowClassDownloadModal(false);
+      }
+    } else {
+      showToast('error', result.error || 'Failed to prepare complete class results');
+    }
+    setSubmitting(false);
+  };
   const columns = [
     {
       key: 'student',
@@ -636,6 +658,12 @@ export default function ResultsPage() {
         </div>
         {isAdmin && (
           <div className="page-actions">
+            <Button
+              variant="outline"
+              onClick={() => setShowClassDownloadModal(true)}
+            >
+              Download Class Results
+            </Button>
             <Button
               variant="outline"
               onClick={() => setShowBulkGenerateModal(true)}
@@ -848,6 +876,19 @@ export default function ResultsPage() {
         </div>
       </Modal>
       <Modal
+        open={showClassDownloadModal}
+        onClose={() => setShowClassDownloadModal(false)}
+        title="Complete Class Results"
+      >
+        <div className="grid gap-4">
+          <p className="text-sm text-gray-600">Creates a read-only, combined report-card document from saved data for every enrolled student. Incomplete saved scores remain blank and are marked in progress.</p>
+          <div className="form-group"><label className="form-label">Class</label><select className="form-select" value={formData.class_id} onChange={(e) => setFormData({ ...formData, class_id: e.target.value })}><option value="">Select class...</option>{classes.map((cls) => <option key={cls.id} value={cls.id}>{cls.name}</option>)}</select></div>
+          <div className="form-group"><label className="form-label">Session</label><select className="form-select" value={formData.session_id} onChange={(e) => { const sessionId = e.target.value; setFormData({ ...formData, session_id: sessionId, term_id: '' }); setTerms(sessions.find((session) => session.id === sessionId)?.terms || []); }}><option value="">Select session...</option>{sessions.map((session) => <option key={session.id} value={session.id}>{session.name}</option>)}</select></div>
+          <div className="form-group"><label className="form-label">Term</label><select className="form-select" value={formData.term_id} onChange={(e) => setFormData({ ...formData, term_id: e.target.value })}><option value="">Select term...</option>{terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}</select></div>
+          <Button onClick={previewClassReportCards} loading={submitting}>Open Complete Class Preview</Button>
+        </div>
+      </Modal>
+      <Modal
         open={showRegenerateModal}
         onClose={() => {
           if (!submitting) {
@@ -889,7 +930,7 @@ export default function ResultsPage() {
         {selectedResult && (
           <>
             <div className="flex justify-end gap-2 mb-4">
-              {selectedResult.status === 'published' && <Button variant="secondary" onClick={async () => { const rules = await call('/settings/grading-rules'); setReportPreviewHtml(reportCardDocument(selectedResult, rules.success && Array.isArray(rules.data) ? rules.data : [])); }}>Preview Report Card</Button>}
+              {selectedResult.status === 'published' && <Button variant="secondary" onClick={async () => { const rules = await call('/settings/grading-rules'); setReportPreviewHtml(reportCardsDocument([selectedResult], rules.success && Array.isArray(rules.data) ? rules.data : [])); }}>Preview Report Card</Button>}
               {selectedResult.status === 'published' && <Button variant="outline" onClick={() => printReportCard(selectedResult)}>Print Report Card</Button>}
             </div>
             <div className="grid gap-4">
@@ -1021,6 +1062,9 @@ export default function ResultsPage() {
       </Modal>
       <Modal open={!!reportPreviewHtml} onClose={() => setReportPreviewHtml('')} title="Report Card Preview" size="lg" footer={<Button onClick={() => { if (!openPrintableDocument(reportPreviewHtml, 900, 1200)) showToast('error', 'Please allow pop-ups to print the report card'); }}>Print / Save as PDF</Button>}>
         <iframe title="Report card document preview" className="h-[620px] w-full border-0" srcDoc={reportPreviewHtml} />
+      </Modal>
+      <Modal open={!!classReportPreviewHtml} onClose={() => setClassReportPreviewHtml('')} title="Complete Class Results Preview" size="lg" footer={<Button onClick={() => { if (!openPrintableDocument(classReportPreviewHtml, 900, 1200)) showToast('error', 'Please allow pop-ups to print the report cards'); }}>Print / Save as PDF</Button>}>
+        <iframe title="Complete class report cards" className="h-[720px] w-full border-0" srcDoc={classReportPreviewHtml} />
       </Modal>
     </div>
   );

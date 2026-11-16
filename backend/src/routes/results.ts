@@ -1,10 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabaseAdmin } from '../config/supabase';
 import { authenticate, authorizeAdmin, authorizeParent } from '../middleware/auth';
-import { validate } from '../middleware/validation';
+import { validate, validateQuery } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
 import { generateIndividualResultSchema, generateBulkResultSchema, publishResultSchema, reviewResultSchema, regenerateResultSchema } from '../validators/result';
-import { generateIndividualResult, generateBulkClassResults, reviewResult, publishResult, getResultById, getResults, getResultHistory, regenerateResult } from '../services/resultService';
+import { generateIndividualResult, generateBulkClassResults, reviewResult, publishResult, getResultById, getResults, getResultHistory, regenerateResult, getClassReportCards } from '../services/resultService';
 
 const router = Router();
 
@@ -27,6 +27,20 @@ router.get('/', authenticate, authorizeAdmin, async (req: Request, res: Response
       success: true,
       data: results,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * GET /api/results/class-report-cards
+ * Builds printable read-only cards for the enrolled roster, including students
+ * whose saved scores are still incomplete. This never creates or publishes results.
+ */
+router.get('/class-report-cards', authenticate, authorizeAdmin, validateQuery(generateBulkResultSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await getClassReportCards(req.query as any);
+    res.json({ success: true, data });
   } catch (error) {
     next(error);
   }

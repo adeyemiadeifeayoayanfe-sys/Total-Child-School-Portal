@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import Button from '../components/ui/Button';
 import Card from '../components/ui/Card';
 import Modal from '../components/ui/Modal';
-import { broadsheetDocument, openPrintableDocument, reportCardDocument } from '../utils/printDocuments';
+import { broadsheetDocument, openPrintableDocument, reportCardsDocument } from '../utils/printDocuments';
 
-type PrototypeKind = 'result' | 'broadsheet' | 'incomplete-result' | 'incomplete-broadsheet';
+type PrototypeKind = 'result' | 'broadsheet' | 'incomplete-result' | 'incomplete-broadsheet' | 'complete-class-results';
 
 const labels: Record<PrototypeKind, string> = {
-  result: 'Individual Result', broadsheet: 'Class Broadsheet', 'incomplete-result': 'Incomplete Result', 'incomplete-broadsheet': 'Incomplete Broadsheet',
+  result: 'Individual Result', broadsheet: 'Class Broadsheet', 'incomplete-result': 'Incomplete Result', 'incomplete-broadsheet': 'Incomplete Broadsheet', 'complete-class-results': 'Complete Class Results',
 };
 const scores = [{ subject: 'Mathematics', t1: 18, t2: 17, t3: 19, exam: 36 }, { subject: 'English Language', t1: 16, t2: 15, t3: 17, exam: 34 }, { subject: 'Basic Science', t1: 20, t2: 18, t3: 18, exam: 37 }];
 
@@ -17,7 +17,12 @@ function markup(kind: PrototypeKind) {
   const sampleScores = scores.map((item, index) => ({ subject: { name: item.subject }, test1: incomplete && index > 0 ? null : item.t1, test2: incomplete && index > 0 ? null : item.t2, test3: incomplete && index > 0 ? null : item.t3, examination: incomplete && index > 0 ? null : item.exam, total: incomplete && index > 0 ? null : item.t1 + item.t2 + item.t3 + item.exam, percentage: incomplete && index > 0 ? null : item.t1 + item.t2 + item.t3 + item.exam, grade: incomplete && index > 0 ? null : 'A' }));
   const sampleResult = { student: { first_name: 'Amina', middle_name: 'Grace', last_name: 'Adeyemi', admission_number: 'CEM-S-0001' }, class: { name: 'Primary Five' }, session: { name: '2026/2027' }, term: { name: 'third', end_date: '2027-07-30' }, term_position: incomplete ? null : 1, attendance_days: 98, attendance_present: 94, scores: sampleScores, personal_assessment: { neatness: 5, punctuality: 4, discipline: 5, cooperation: 5, teacher_comment: 'Consistent effort shown throughout the term.', head_teacher_comment: 'Keep up the excellent work.' } };
   const sampleBroadsheet = { class: { name: 'Primary Five' }, session: { name: '2026/2027' }, term: { name: 'third' }, subject: { name: 'Mathematics' }, students: ['Amina Grace Adeyemi', 'David Michael Doe', 'Sarah Bello'].map((name, index) => ({ student: { first_name: name.split(' ')[0], middle_name: name.split(' ').length === 3 ? name.split(' ')[1] : '', last_name: name.split(' ').slice(-1)[0] }, score: incomplete && index > 0 ? null : { test1: scores[index].t1, test2: scores[index].t2, test3: scores[index].t3, examination: scores[index].exam, total: scores[index].t1 + scores[index].t2 + scores[index].t3 + scores[index].exam, percentage: scores[index].t1 + scores[index].t2 + scores[index].t3 + scores[index].exam } })) };
-  return result ? reportCardDocument(sampleResult, [{ grade: 'A', min_score: 70, max_score: 100, description: 'Excellent' }], true) : broadsheetDocument(sampleBroadsheet, true);
+  const gradeRules = [{ grade: 'A', min_score: 70, max_score: 100, description: 'Excellent' }];
+  if (kind === 'complete-class-results') {
+    const secondResult = { ...sampleResult, student: { first_name: 'David', middle_name: 'Michael', last_name: 'Doe', admission_number: 'CEM-S-0002' }, term_position: 2 };
+    return reportCardsDocument([sampleResult, secondResult], gradeRules, true);
+  }
+  return result ? reportCardsDocument([sampleResult], gradeRules, true) : broadsheetDocument(sampleBroadsheet, true);
   /* Legacy standalone prototype markup retained below only as source context. */
   const rows = scores.map((row, index) => {
     const pending = incomplete && index > 0;
