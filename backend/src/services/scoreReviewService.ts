@@ -1,6 +1,7 @@
 import { supabaseAdmin } from '../config/supabase';
 import { AppError, NotFoundError, ValidationError } from '../middleware/errorHandler';
 import { calculateSubjectTotal } from '../utils/resultCalculations';
+import { getClassTeacherResolutions, getTeacherIdentities } from './classTeacherService';
 
 export interface ScoreReviewFilters {
   session_id?: string;
@@ -66,7 +67,13 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
     classIds.length ? supabaseAdmin.from('enrollments').select('class_id, student_id').eq('session_id', sessionId).is('unenrolled_at', null).in('class_id', classIds) : Promise.resolve({ data: [] }),
     subjectIds.length ? supabaseAdmin.from('scores').select('class_id, subject_id, student_id, test1, test2, test3, examination').eq('session_id', sessionId).eq('term_id', filters.term_id).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
     supabaseAdmin.from('broadsheet_submissions').select('id, class_id, subject_id, teacher_id, status, submitted_at').eq('session_id', sessionId).eq('term_id', filters.term_id),
-    subjectIds.length ? supabaseAdmin.from('teacher_subject_assignments').select('teacher_id, class_id, subject_id, teacher:teachers(id, profile:profiles(first_name, last_name))').eq('session_id', sessionId).is('unassigned_at', null).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
+    subjectIds.length ? supabaseAdmin.from('teacher_subject_assignments').select('teacher_id, class_id, subject_id').eq('session_id', sessionId).is('unassigned_at', null).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
+  ]);
+
+  const subjectTeacherRows = teacherAssignments || [];
+  const [classTeachers, subjectTeacherIdentities] = await Promise.all([
+    getClassTeacherResolutions(classIds, sessionId),
+    getTeacherIdentities(subjectTeacherRows.map((item: any) => item.teacher_id)),
   ]);
 
   const enrollmentCounts = new Map<string, number>();
@@ -79,7 +86,7 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
     else incompleteCounts.set(key, (incompleteCounts.get(key) || 0) + 1);
   });
   const submissionMap = new Map((submissions || []).map((item: any) => [`${item.class_id}:${item.subject_id}`, item]));
-  const teacherMap = new Map((teacherAssignments || []).map((item: any) => [`${item.class_id}:${item.subject_id}`, item]));
+  const teacherMap = new Map(subjectTeacherRows.map((item: any) => [`${item.class_id}:${item.subject_id}`, { ...item, teacher: subjectTeacherIdentities.get(item.teacher_id) || null }]));
 
   const rows = assignmentList.map((assignment: any) => {
     const key = `${assignment.class_id}:${assignment.subject_id}`;
@@ -95,6 +102,7 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
       subject: assignment.subject,
       teacher: teacher?.teacher || null,
       teacher_id: teacher?.teacher_id || submission?.teacher_id || null,
+      class_teacher: classTeachers.get(assignment.class_id) || null,
       enrolled_students: enrolled,
       saved_scores: saved,
       incomplete_scores: incompleteCounts.get(key) || 0,
@@ -128,17 +136,19 @@ export async function getScoreReviewBroadsheet(input: { class_id: string; subjec
     supabaseAdmin.from('enrollments').select('student:students(id, admission_number, first_name, middle_name, last_name)').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
     supabaseAdmin.from('scores').select('*').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
     supabaseAdmin.from('broadsheet_submissions').select('*').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', input.session_id).eq('term_id', input.term_id).maybeSingle(),
-    supabaseAdmin.from('teacher_subject_assignments').select('teacher_id, teacher:teachers(id, profile:profiles(first_name, last_name))').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', input.session_id).is('unassigned_at', null).maybeSingle(),
+    supabaseAdmin.from('teacher_subject_assignments').select('teacher_id').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', input.session_id).is('unassigned_at', null).maybeSingle(),
   ]);
   if (!classData || !subject) throw new NotFoundError('Class or subject not found');
   if (enrollmentError || scoreError) throw new AppError('Failed to load saved scores', 500);
+  const subjectTeacherIdentities = await getTeacherIdentities(teacherAssignment?.teacher_id ? [teacherAssignment.teacher_id] : []);
+  const classTeachers = await getClassTeacherResolutions([input.class_id], input.session_id);
   const scoreMap = new Map((scores || []).map((score: any) => [score.student_id, score]));
   const students = (enrolled || []).map((item: any) => {
     const student = item.student;
     const score = scoreMap.get(student.id) || null;
     return { student, score, score_status: score ? scoreCompleteness(score, term!.assessment_stage) : 'missing' };
   }).sort((left: any, right: any) => `${left.student.first_name} ${left.student.middle_name || ''} ${left.student.last_name}`.localeCompare(`${right.student.first_name} ${right.student.middle_name || ''} ${right.student.last_name}`));
-  return { class: classData, subject, term, teacher: teacherAssignment?.teacher || null, broadsheet: submission || null, students };
+  return { class: classData, subject, term, teacher: teacherAssignment?.teacher_id ? subjectTeacherIdentities.get(teacherAssignment.teacher_id) || null : null, class_teacher: classTeachers.get(input.class_id) || null, broadsheet: submission || null, students };
 }
 
 export async function getScoreReviewStudent(studentId: string, input: { class_id: string; subject_id: string; session_id: string; term_id: string }) {

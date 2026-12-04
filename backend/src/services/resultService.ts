@@ -5,6 +5,7 @@ import { createNotification, notifyAdmins } from '../utils/notifications';
 import { checkAllBroadsheetsApproved } from './broadsheetService';
 import { getSchoolSettings, getGradingRules } from './settingsService';
 import { calculateCumulativeAverage as meanCumulativeAverage, calculateSubjectTotal, calculateTermAverage, calculateCompetitionPositions } from '../utils/resultCalculations';
+import { getClassTeacherResolution } from './classTeacherService';
 
 interface GenerateResultInput {
   student_id: string;
@@ -663,20 +664,20 @@ export async function getResultById(resultId: string) {
 }
 
 async function getReportCardContext(classId: string, sessionId: string, termId: string) {
-  const [settings, termsResponse, classTeacherResponse, termSettingsResponse] = await Promise.all([
+  const [settings, termsResponse, classTeacher, termSettingsResponse] = await Promise.all([
     getSchoolSettings(),
     supabaseAdmin.from('terms').select('id, name, start_date, end_date').eq('session_id', sessionId).order('start_date', { ascending: true }),
-    supabaseAdmin.from('teacher_class_assignments').select('teacher:teachers(profile:profiles(first_name, last_name))').eq('class_id', classId).eq('session_id', sessionId).eq('is_class_teacher', true).is('unassigned_at', null).maybeSingle(),
+    getClassTeacherResolution(classId, sessionId),
     supabaseAdmin.from('term_report_settings').select('school_open_days').eq('session_id', sessionId).eq('term_id', termId).maybeSingle(),
   ]);
   const terms = termsResponse.data || [];
   const termIndex = terms.findIndex((item: any) => item.id === termId);
   const nextTerm = termIndex >= 0 ? terms[termIndex + 1] : null;
-  const profile = (classTeacherResponse.data as any)?.teacher?.profile;
   return {
     settings,
     next_term_start_date: nextTerm?.start_date || null,
-    class_teacher_name: [profile?.first_name, profile?.last_name].filter(Boolean).join(' '),
+    class_teacher_name: classTeacher.display_name || '',
+    class_teacher_status: classTeacher.status,
     school_open_days: termSettingsResponse.data?.school_open_days ?? null,
   };
 }

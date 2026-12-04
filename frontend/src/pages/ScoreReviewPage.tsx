@@ -16,6 +16,7 @@ interface ReviewRow {
   id: string; class_id: string; subject_id: string;
   class: { name: string }; subject: { name: string; code?: string | null };
   teacher?: { profile?: { first_name?: string; last_name?: string } } | null;
+  class_teacher?: { status: string; display_name: string | null } | null;
   enrolled_students: number; saved_scores: number; missing_scores: number;
   entry_status: string; broadsheet_status: string;
 }
@@ -23,6 +24,7 @@ interface ScoreRecord { id: string; test1: number; test2: number; test3: number;
 interface BroadsheetData {
   class: { name: string }; subject: { name: string; code?: string | null };
   term: Term; teacher?: { profile?: { first_name?: string; last_name?: string } } | null;
+  class_teacher?: { status: string; display_name: string | null } | null;
   broadsheet?: { status: string } | null;
   students: Array<{ student: { id: string; admission_number: string; first_name: string; middle_name?: string | null; last_name: string }; score: ScoreRecord | null; score_status: string }>;
 }
@@ -174,14 +176,15 @@ export default function ScoreReviewPage() {
     <Card title="Class subject progress" subtitle="Saved records are visible before a teacher submits a broadsheet." className="mt-6" hover={false}>
       <Table loading={loading} data={rows} emptyMessage="No active class subjects match these filters." columns={[
         { key: 'class', header: 'Class', render: (row) => row.class.name }, { key: 'subject', header: 'Subject', render: (row) => row.subject.name },
-        { key: 'teacher', header: 'Teacher', render: (row) => row.teacher ? `${row.teacher.profile?.first_name || ''} ${row.teacher.profile?.last_name || ''}`.trim() || 'Assigned' : 'Unassigned' },
+        { key: 'class_teacher', header: 'Class Teacher', render: (row) => row.class_teacher?.display_name || (row.class_teacher?.status === 'ambiguous' ? 'Multiple assignments' : row.class_teacher?.status === 'inactive' ? 'Inactive assignment' : 'Unassigned') },
+        { key: 'teacher', header: 'Subject Teacher', render: (row) => row.teacher ? `${row.teacher.profile?.first_name || ''} ${row.teacher.profile?.last_name || ''}`.trim() || 'Assigned' : 'Unassigned' },
         { key: 'progress', header: 'Scores', render: (row) => `${row.saved_scores}/${row.enrolled_students}` }, { key: 'missing', header: 'Missing', render: (row) => row.missing_scores },
         { key: 'status', header: 'Status', render: (row) => <div className="flex gap-2"><StatusBadge status={row.entry_status === 'complete' ? 'completed' : row.entry_status === 'not_started' ? 'pending' : 'returned'} /><StatusBadge status={row.broadsheet_status} /></div> },
         { key: 'actions', header: '', render: (row) => <Button size="sm" variant="secondary" onClick={() => loadBroadsheet(row)}>Open review</Button> },
       ]} />
     </Card>
     <Modal open={!!selectedRow} onClose={() => { if (!detailsLoading) { setSelectedRow(null); setBroadsheet(null); } }} title={broadsheet ? `${broadsheet.class.name} - ${broadsheet.subject.name}` : 'Broadsheet review'} size="lg">
-      {detailsLoading ? <div className="py-8 text-center">Loading saved scores...</div> : broadsheet && <div className="grid gap-5"><div className="flex flex-wrap gap-3 text-sm"><StatusBadge status={broadsheet.broadsheet?.status || 'unsubmitted'} /><span>Stage: <strong>{stageLabels[broadsheet.term.assessment_stage]}</strong></span><span>Teacher: <strong>{broadsheet.teacher ? `${broadsheet.teacher.profile?.first_name || ''} ${broadsheet.teacher.profile?.last_name || ''}`.trim() : 'Unassigned'}</strong></span></div>
+      {detailsLoading ? <div className="py-8 text-center">Loading saved scores...</div> : broadsheet && <div className="grid gap-5"><div className="flex flex-wrap gap-3 text-sm"><StatusBadge status={broadsheet.broadsheet?.status || 'unsubmitted'} /><span>Stage: <strong>{stageLabels[broadsheet.term.assessment_stage]}</strong></span><span>Class Teacher: <strong>{broadsheet.class_teacher?.display_name || (broadsheet.class_teacher?.status === 'ambiguous' ? 'Multiple assignments' : broadsheet.class_teacher?.status === 'inactive' ? 'Inactive assignment' : 'Unassigned')}</strong></span><span>Subject Teacher: <strong>{broadsheet.teacher ? `${broadsheet.teacher.profile?.first_name || ''} ${broadsheet.teacher.profile?.last_name || ''}`.trim() : 'Unassigned'}</strong></span></div>
         <Table data={broadsheet.students.map((item) => ({ id: item.student.id, ...item }))} emptyMessage="No enrolled students found." columns={[
           { key: 'student', header: 'Student', render: (item: any) => <button className="text-left font-medium text-blue-700 hover:underline" onClick={() => loadStudentReview(item.student.id)}>{formatStudentName(item.student)}<div className="text-xs text-gray-500">{item.student.admission_number}</div></button> },
           ...activeFields.map((activeField) => ({ key: activeField, header: activeField === 'test1' ? 'Test 1' : activeField === 'test2' ? 'Test 2' : activeField === 'test3' ? 'Test 3' : 'Exam', render: (item: any) => item.score ? String(item.score[activeField]) : 'Not entered' })),

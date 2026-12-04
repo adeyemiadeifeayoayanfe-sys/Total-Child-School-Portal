@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const calculations = require('../dist/utils/resultCalculations.js');
 const attendance = require('../dist/utils/attendanceCalculations.js');
+const classTeacher = require('../dist/utils/classTeacherResolution.js');
 
 test('score total distinguishes valid zeroes from missing scores', () => {
   assert.equal(calculations.calculateSubjectTotal({ test1: 0, test2: 0, test3: 0, examination: 0 }), 0);
@@ -48,4 +49,27 @@ test('attendance percentage uses configured opening days only', () => {
   assert.equal(attendance.calculateAttendancePercentage(21, 20), null);
   assert.equal(attendance.isAttendanceWithinOpeningDays(0, 20), true);
   assert.equal(attendance.isAttendanceWithinOpeningDays(21, 20), false);
+});
+
+test('class-teacher resolution scopes assignments to class and session', () => {
+  const assignments = [
+    { class_id: 'class-a', session_id: 'session-old', teacher_id: 'teacher-old', is_class_teacher: true },
+    { class_id: 'class-a', session_id: 'session-new', teacher_id: 'teacher-new', is_class_teacher: true },
+  ];
+  const teachers = new Map([
+    ['teacher-old', { id: 'teacher-old', is_active: true, profile: { first_name: 'Old', last_name: 'Teacher' } }],
+    ['teacher-new', { id: 'teacher-new', is_active: true, profile: { first_name: 'New', middle_name: 'M', last_name: 'Teacher' } }],
+  ]);
+  assert.equal(classTeacher.resolveClassTeacherAssignment(assignments, teachers, 'class-a', 'session-old').display_name, 'Old Teacher');
+  assert.equal(classTeacher.resolveClassTeacherAssignment(assignments, teachers, 'class-a', 'session-new').display_name, 'New M Teacher');
+});
+
+test('class-teacher resolution reports missing, inactive and ambiguous assignments explicitly', () => {
+  const teacher = { id: 'teacher-a', is_active: true, profile: { first_name: 'A' } };
+  const inactive = { id: 'teacher-b', is_active: false, profile: { first_name: 'B' } };
+  const teachers = new Map([['teacher-a', teacher], ['teacher-b', inactive]]);
+  const base = { class_id: 'class-a', session_id: 'session-a', is_class_teacher: true };
+  assert.equal(classTeacher.resolveClassTeacherAssignment([], teachers, 'class-a', 'session-a').status, 'unassigned');
+  assert.equal(classTeacher.resolveClassTeacherAssignment([{ ...base, teacher_id: 'teacher-b' }], teachers, 'class-a', 'session-a').status, 'inactive');
+  assert.equal(classTeacher.resolveClassTeacherAssignment([{ ...base, teacher_id: 'teacher-a' }, { ...base, teacher_id: 'teacher-b' }], teachers, 'class-a', 'session-a').status, 'ambiguous');
 });

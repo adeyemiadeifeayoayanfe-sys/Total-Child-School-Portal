@@ -44,10 +44,13 @@ export async function getResultCompletion(input: { class_id: string; session_id:
   await ensureAccess(actorId, role, input.class_id, input.session_id);
   const studentIds = context.roster.map((item: any) => item.student.id);
   const [assessmentsResponse, overridesResponse, feeResponse] = await Promise.all([
-    studentIds.length ? supabaseAdmin.from('personal_assessments').select('*').eq('session_id', input.session_id).eq('term_id', input.term_id).in('student_id', studentIds) : Promise.resolve({ data: [] as any[] }),
-    studentIds.length ? supabaseAdmin.from('student_fee_overrides').select('*').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).in('student_id', studentIds) : Promise.resolve({ data: [] as any[] }),
+    studentIds.length ? supabaseAdmin.from('personal_assessments').select('*').eq('session_id', input.session_id).eq('term_id', input.term_id).in('student_id', studentIds) : Promise.resolve({ data: [] as any[], error: null }),
+    studentIds.length ? supabaseAdmin.from('student_fee_overrides').select('*').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).in('student_id', studentIds) : Promise.resolve({ data: [] as any[], error: null }),
     supabaseAdmin.from('class_fee_schedules').select('*').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).maybeSingle(),
   ]);
+  if (assessmentsResponse.error || overridesResponse.error || feeResponse.error) {
+    throw new AppError('Failed to load saved Result Completion information', 500);
+  }
   const assessments = new Map((assessmentsResponse.data || []).map((item: any) => [item.student_id, item]));
   const overrides = new Map((overridesResponse.data || []).map((item: any) => [item.student_id, item]));
   const configuredOpeningDays = context.settings?.school_open_days;
