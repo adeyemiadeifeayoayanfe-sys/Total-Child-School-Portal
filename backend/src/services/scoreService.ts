@@ -1,5 +1,5 @@
 import { supabaseAdmin } from '../config/supabase';
-import { AppError, NotFoundError, ForbiddenError, ValidationError } from '../middleware/errorHandler';
+import { AppError, NotFoundError, ForbiddenError, ValidationError, ConflictError } from '../middleware/errorHandler';
 import { logAudit } from '../utils/auditLogger';
 import { AssessmentStage } from '../types';
 import { ensureTeacherAssignedToClass, ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
@@ -37,13 +37,14 @@ export async function enterScore(input: ScoreInput, enteredBy: string) {
   // Get current assessment stage
   const { data: term } = await supabaseAdmin
     .from('terms')
-    .select('assessment_stage')
+    .select('assessment_stage, session_id')
     .eq('id', input.term_id)
     .single();
 
   if (!term) {
     throw new NotFoundError('Term not found');
   }
+  if (term.session_id !== input.session_id) throw new ValidationError('The selected term does not belong to the selected academic session');
 
   const stage = term.assessment_stage as AssessmentStage;
   const hasValue = (value: number | undefined | null) => value !== undefined && value !== null;
@@ -51,6 +52,18 @@ export async function enterScore(input: ScoreInput, enteredBy: string) {
   // Validate score edit permissions based on stage
   if (stage === 'classes') {
     throw new ForbiddenError('Score entry is not allowed during the CLASSES stage');
+  }
+
+  const [{ data: submission, error: submissionError }, { data: currentResult, error: resultError }] = await Promise.all([
+    supabaseAdmin.from('broadsheet_submissions').select('status').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', term.session_id).eq('term_id', input.term_id).maybeSingle(),
+    supabaseAdmin.from('results').select('id, status').eq('student_id', input.student_id).eq('session_id', term.session_id).eq('term_id', input.term_id).maybeSingle(),
+  ]);
+  if (submissionError || resultError) throw new AppError('Unable to verify score editing workflow state', 500);
+  if (submission && ['submitted', 'approved'].includes(submission.status)) {
+    throw new ConflictError('This broadsheet is submitted or approved. It must be returned for correction before scores can be changed.');
+  }
+  if (currentResult && ['generated', 'reviewed', 'published'].includes(currentResult.status)) {
+    throw new ConflictError('A generated result exists for this term. Use the authorized correction and regeneration workflow instead of editing this score directly.');
   }
 
   // Validate each score field based on stage
@@ -242,8 +255,8 @@ export async function getClassScores(
       test2: null,
       test3: null,
       examination: null,
-      total: 0,
-      percentage: 0,
+      total: null,
+      percentage: null,
       student,
       is_new: true,
     };

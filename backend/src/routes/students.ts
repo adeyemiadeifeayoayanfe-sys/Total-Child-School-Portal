@@ -63,6 +63,7 @@ router.get(
       if (gender) query = query.eq('gender', gender);
 
       const { data, error, count } = await query
+        .order('first_name', { ascending: true })
         .order('last_name', { ascending: true })
         .range(offset, offset + limitNum - 1);
 

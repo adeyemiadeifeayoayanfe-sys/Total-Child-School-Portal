@@ -28,6 +28,7 @@ import auditLogRoutes from './routes/auditLogs';
 import settingsRoutes from './routes/settings';
 import dashboardRoutes from './routes/dashboard';
 import scoreReviewRoutes from './routes/scoreReview';
+import resultCompletionRoutes from './routes/resultCompletion';
 
 dotenv.config();
 
@@ -103,6 +104,7 @@ app.use('/api/audit-logs', auditLogRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/score-review', scoreReviewRoutes);
+app.use('/api/result-completion', resultCompletionRoutes);
 
 // Health check
 app.get('/health', (req, res) => {

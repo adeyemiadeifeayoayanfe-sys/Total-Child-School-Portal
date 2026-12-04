@@ -36,6 +36,8 @@ import AuditLogsPage from './pages/AuditLogsPage';
 import UsersPage from './pages/UsersPage';
 import ScoreReviewPage from './pages/ScoreReviewPage';
 import PrintablePrototypesPage from './pages/PrintablePrototypesPage';
+import ResultCompletionPage from './pages/ResultCompletionPage';
+import ReportSettingsPage from './pages/ReportSettingsPage';
 
 import ProfilePage from './pages/ProfilePage';
 import ParentChildrenPage from './pages/ParentChildrenPage';
@@ -282,6 +284,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/result-completion" element={<ProtectedRoute allowedRoles={['teacher', 'admin', 'super_admin']}><ResultCompletionPage /></ProtectedRoute>} />
 
           {/* =========================
               FINANCE
@@ -369,6 +372,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/settings/report" element={<ProtectedRoute allowedRoles={['super_admin']}><ReportSettingsPage /></ProtectedRoute>} />
 
           <Route
             path="/score-review"

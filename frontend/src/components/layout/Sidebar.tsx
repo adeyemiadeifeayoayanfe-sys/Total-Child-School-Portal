@@ -1,6 +1,7 @@
-import React from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useApi } from '../../hooks/useApi';
 
 interface NavItem {
   to: string;
@@ -21,8 +22,22 @@ export default function Sidebar({
   onClose: () => void;
 }) {
   const { user, activeRole } = useAuth();
+  const { call } = useApi();
+  const [assessmentStage, setAssessmentStage] = useState('');
 
   const role = activeRole || user?.role;
+
+  useEffect(() => {
+    let active = true;
+    const loadStage = async () => {
+      if (role !== 'teacher' && role !== 'admin' && role !== 'super_admin') return;
+      const result = await call('/sessions/current-term');
+      if (active && result.success) setAssessmentStage((result.data as any)?.assessment_stage || '');
+    };
+    loadStage();
+    const timer = window.setInterval(loadStage, 30000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [call, role]);
 
   const navGroups: NavGroup[] = [];
 
@@ -49,9 +64,12 @@ export default function Sidebar({
         { to: '/sessions', icon: 'SE', label: 'Sessions' },
         { to: '/attendance', icon: 'AT', label: 'Attendance' },
         { to: '/broadsheets', icon: 'BR', label: 'Broadsheets' },
+        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: 'RC', label: 'Result Completion' }] : []),
+        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: 'RC', label: 'Result Compilation' }] : []),
         { to: '/score-review', icon: 'GR', label: 'General Review' },
         { to: '/printable-prototypes', icon: 'PP', label: 'Printable Prototypes' },
         { to: '/results', icon: 'RE', label: 'Results' },
+
       ],
     });
 
@@ -77,6 +95,7 @@ export default function Sidebar({
         { to: '/attendance', icon: 'AT', label: 'Attendance' },
         { to: '/scores', icon: 'SC', label: 'Score Entry' },
         { to: '/broadsheets', icon: 'BR', label: 'Broadsheets' },
+        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: 'RC', label: 'Result Completion' }] : []),
       ],
     });
 
@@ -122,6 +141,7 @@ export default function Sidebar({
       label: 'System',
       items: [
         { to: '/settings', icon: 'SE', label: 'Settings' },
+        { to: '/settings/report', icon: 'RS', label: 'Report Settings' },
         { to: '/audit-logs', icon: 'AU', label: 'Audit Logs' },
         { to: '/users', icon: 'US', label: 'Users' },
       ],
@@ -215,5 +235,4 @@ export default function Sidebar({
     </>
   );
 }
-
 

@@ -1,58 +1,576 @@
 import { formatStudentName } from './studentName';
 
-export interface GradeRule { grade: string; min_score: number; max_score: number; description?: string | null; }
+export interface GradeRule {
+  grade: string;
+  min_score: number;
+  max_score: number;
+  description?: string | null;
+}
 
-const escapeHtml = (value: unknown) => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-const score = (value: unknown) => value === null || value === undefined || value === '' ? '' : escapeHtml(value);
-const logo = (value?: string) => value || `${window.location.origin}/logo.jfif`;
-const age = (date?: string | null) => { if (!date) return ''; const birth = new Date(date); const now = new Date(); return String(now.getFullYear() - birth.getFullYear() - (now < new Date(now.getFullYear(), birth.getMonth(), birth.getDate()) ? 1 : 0)); };
+const escapeHtml = (value: unknown) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+
+const score = (value: unknown) =>
+  value === null || value === undefined || value === ''
+    ? ''
+    : escapeHtml(value);
+
+const logo = (value?: string) =>
+  value || `${window.location.origin}/logo.jfif`;
+
+const age = (date?: string | null) => {
+  if (!date) return '';
+
+  const birth = new Date(date);
+  const now = new Date();
+
+  return String(
+    now.getFullYear() -
+      birth.getFullYear() -
+      (now < new Date(now.getFullYear(), birth.getMonth(), birth.getDate()) ? 1 : 0)
+  );
+};
+
 const behaviourMark = (value: unknown, grade: string) => {
   const normalized = String(value ?? '').trim().toUpperCase();
-  const mapped = normalized === '5' ? 'A' : normalized === '4' ? 'B' : normalized === '3' ? 'C' : normalized === '2' ? 'D' : normalized === '1' ? 'E' : normalized;
+
+  const mapped =
+    normalized === '5' ? 'A' :
+    normalized === '4' ? 'B' :
+    normalized === '3' ? 'C' :
+    normalized === '2' ? 'D' :
+    normalized === '1' ? 'E' :
+    normalized;
+
   return mapped === grade ? '&#10003;' : '';
 };
 
-export function reportCardDocument(result: any, gradeRules: GradeRule[] = [], prototype = false): string {
+const hasValue = (value: unknown) =>
+  value !== null && value !== undefined && value !== '';
+
+export function reportCardDocument(
+  result: any,
+  gradeRules: GradeRule[] = [],
+  prototype = false
+): string {
   const report = result.report_card || {};
   const settings = report.settings || {};
-  const assessment = Array.isArray(result.personal_assessment) ? result.personal_assessment[0] : result.personal_assessment;
+  const assessment = Array.isArray(result.personal_assessment)
+    ? result.personal_assessment[0]
+    : result.personal_assessment;
+
   const student = result.student || {};
-  const attendance = Number(result.attendance_days) > 0 ? `${Math.round((Number(result.attendance_present) / Number(result.attendance_days)) * 100)}%` : '';
-  const subjectRows = (result.scores || []).map((item: any) => `<tr><td class="left">${escapeHtml(item.subject?.name || '')}</td><td>${score(item.test1)}</td><td>${score(item.test2)}</td><td>${score(item.test3)}</td><td>${score(item.examination)}</td><td>${score(item.total)}</td><td>${score(item.percentage)}</td><td>${score(item.grade)}</td><td>${escapeHtml(item.remark || '')}</td></tr>`).join('');
+
+  const totalAttendance =
+    assessment?.additional_assessments?.total_attendance ??
+    result.attendance_present;
+
+  const openingDays = Number(report.school_open_days);
+
+  const attendance =
+    openingDays > 0 && hasValue(totalAttendance)
+      ? `${Math.round((Number(totalAttendance) / openingDays) * 100)}%`
+      : '';
+
+  const behaviour = [
+    ['Neatness', assessment?.neatness],
+    ['Punctuality', assessment?.punctuality],
+    ['Honesty', assessment?.additional_assessments?.honesty],
+    ['Self control', assessment?.additional_assessments?.self_control ?? assessment?.discipline],
+    ['Obedience', assessment?.additional_assessments?.obedience],
+    ['Politeness', assessment?.additional_assessments?.politeness],
+    ['Relationship with others', assessment?.additional_assessments?.relationship_with_others ?? assessment?.cooperation],
+  ]
+    .map(
+      ([name, value]) =>
+        `<tr><td class="left">${escapeHtml(name)}</td>${['A', 'B', 'C', 'D', 'E']
+          .map((grade) => `<td>${behaviourMark(value, grade)}</td>`)
+          .join('')}</tr>`
+    )
+    .join('');
+
+  const subjectRows = (result.scores || [])
+    .map(
+      (item: any) =>
+        `<tr><td class="left">${escapeHtml(item.subject?.name || '')}</td><td>${score(item.test1)}</td><td>${score(item.test2)}</td><td>${score(item.test3)}</td><td>${score(item.examination)}</td><td>${score(item.total)}</td><td>${score(item.percentage)}</td><td>${score(item.grade)}</td><td>${escapeHtml(item.remark || '')}</td></tr>`
+    )
+    .join('');
+
   const allScores = result.scores || [];
-  const complete = allScores.length > 0 && allScores.every((item: any) => item.total !== null && item.total !== undefined && item.total !== '');
-  const overallTotal = complete ? allScores.reduce((sum: number, item: any) => sum + Number(item.total), 0) : '';
-  const overallPercentage = complete ? Number(result.term_average ?? overallTotal / allScores.length).toFixed(2) : '';
-  const behaviour = [['Neatness', assessment?.neatness], ['Punctuality', assessment?.punctuality], ['Honesty', assessment?.additional_assessments?.honesty], ['Self control', assessment?.discipline], ['Obedience', assessment?.additional_assessments?.obedience], ['Politeness', assessment?.additional_assessments?.politeness], ['Relationship with others', assessment?.cooperation]].map(([name, value]) => `<tr><td class="left">${name}</td>${['A', 'B', 'C', 'D', 'E'].map((grade) => `<td>${behaviourMark(value, grade)}</td>`).join('')}</tr>`).join('');
-  const gradeKey = gradeRules.length ? gradeRules.map((rule: any) => `<tr><td>${escapeHtml(rule.min_score)} - ${escapeHtml(rule.max_score)}</td><td>${escapeHtml(rule.grade)}</td><td>${escapeHtml(rule.remarks || rule.description || '')}</td></tr>`).join('') : '<tr><td colspan="3">No grading rules configured</td></tr>';
-  const sample = prototype ? '<div class="sample">SAMPLE / PROTOTYPE — NOT A SCHOOL RECORD</div>' : '';
-  const photo = student.photo_url ? `<img src="${escapeHtml(student.photo_url)}" alt="Student photograph">` : '';
-  return `<section class="report-card">${sample}<div class="head"><div><img src="${escapeHtml(logo(settings.school_logo))}" alt="School logo"></div><div><h1>${escapeHtml(settings.organization_name || '')}</h1><h1>${escapeHtml(settings.school_name || '')}</h1><p>${escapeHtml(settings.school_address || '')}</p><h2>${escapeHtml(settings.school_section || '')}</h2><h2>PROGRESS REPORT SHEET</h2></div><div class="photo">${photo}</div></div><table class="info"><tr><td class="label">Term</td><td>${escapeHtml(result.term?.name || '')}</td><td class="label">Academic Session</td><td>${escapeHtml(result.session?.name || '')}</td><td class="label">Session</td><td>${escapeHtml(report.session_label || result.session?.name || '')}</td></tr><tr><td class="label">This term ends on</td><td>${escapeHtml(result.term?.end_date || '')}</td><td class="label">Next term begins on</td><td colspan="3">${escapeHtml(report.next_term_start_date || '')}</td></tr><tr><td class="label">Name of Child</td><td colspan="2">${escapeHtml(formatStudentName(student))}</td><td class="label">Age</td><td>${age(student.date_of_birth)}</td><td class="label">Position&nbsp;${score(result.term_position)}</td></tr><tr><td class="label">Class</td><td>${escapeHtml(result.class?.name || '')}</td><td class="label">Admission Number</td><td colspan="3">${escapeHtml(student.admission_number || '')}</td></tr><tr><td class="label">No. of times school opened</td><td>${score(report.school_open_days ?? result.attendance_days)}</td><td class="label">Total Attendance</td><td>${score(result.attendance_present)}</td><td class="label">% Attendance</td><td>${attendance}</td></tr></table><div class="section">COGNITIVE (PERFORMANCE IN SUBJECT)</div><table class="cognitive"><thead><tr><th>SUBJECTS</th><th>1st Test</th><th>2nd Test</th><th>3rd Test</th><th>Exam</th><th>Total</th><th>%</th><th>GRADE</th><th>REMARKS</th></tr></thead><tbody>${subjectRows}<tr class="overall"><td class="left">OVERALL TOTAL</td><td colspan="4"></td><td>${score(overallTotal)}</td><td>${score(overallPercentage)}</td><td colspan="2">${complete ? '' : 'IN PROGRESS'}</td></tr></tbody></table><div class="bottom"><div><div class="section">BEHAVIOURAL ASSESSMENT</div><table class="behaviour"><thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr></thead><tbody>${behaviour}</tbody></table></div><div><div class="section">KEY TO GRADES</div><table><thead><tr><th>Range</th><th>Grade</th><th>Remark</th></tr></thead><tbody>${gradeKey}</tbody></table></div></div><table class="comments"><tr><td class="label">Class Teacher's Comment</td><td>${escapeHtml(assessment?.teacher_comment || '')}</td></tr><tr><td class="label">Class Teacher's Name</td><td>${escapeHtml(report.class_teacher_name || '')}</td><td class="label">Signature</td><td></td></tr><tr><td class="label">Head Teacher's Comment</td><td>${escapeHtml(assessment?.head_teacher_comment || '')}</td></tr><tr><td class="label">Head Teacher's Signature</td><td></td></tr><tr><td class="label">Next Term's Fees</td><td>${escapeHtml(settings.next_term_fees || '')}</td><td class="label">Payable on or before</td><td>${escapeHtml(settings.payment_deadline || '')}</td></tr></table></section>`;
+
+  const complete =
+    allScores.length > 0 &&
+    allScores.every((item: any) => hasValue(item.total));
+
+  const overallTotal = complete
+    ? allScores.reduce(
+        (sum: number, item: any) => sum + Number(item.total),
+        0
+      )
+    : '';
+
+  const overallPercentage = complete
+    ? Number(result.term_average ?? overallTotal / allScores.length).toFixed(2)
+    : '';
+
+  const isThirdTerm = String(result.term?.name || '')
+    .trim()
+    .toLowerCase()
+    .includes('third');
+
+  const gradeKey = gradeRules.length
+    ? gradeRules
+        .map(
+          (rule: any) =>
+            `<tr><td>${escapeHtml(rule.min_score)} - ${escapeHtml(rule.max_score)}</td><td>${escapeHtml(rule.grade)}</td><td>${escapeHtml(rule.remarks || rule.description || '')}</td></tr>`
+        )
+        .join('')
+    : '<tr><td colspan="3">No grading rules configured</td></tr>';
+
+  const sample = prototype
+    ? '<div class="sample">SAMPLE / PROTOTYPE - NOT A SCHOOL RECORD</div>'
+    : '';
+
+  const photo = student.photo_url
+    ? `<img src="${escapeHtml(student.photo_url)}" alt="Student photograph">`
+    : '';
+
+  const positionRow = isThirdTerm
+    ? `<td class="label">Position</td><td>${score(result.term_position)}</td>`
+    : '<td colspan="2"></td>';
+
+  return `<section class="report-card">
+    ${sample}
+    <div class="head">
+      <div><img src="${escapeHtml(logo(settings.school_logo))}" alt="School logo"></div>
+      <div>
+        <h1>${escapeHtml(settings.organization_name || '')}</h1>
+        <h1>${escapeHtml(settings.school_name || '')}</h1>
+        <p>${escapeHtml(settings.school_address || '')}</p>
+        <h2>${escapeHtml(settings.school_section || '')}</h2>
+        <h2>PROGRESS REPORT SHEET</h2>
+      </div>
+      <div class="photo">${photo}</div>
+    </div>
+
+    <table class="info">
+      <tr>
+        <td class="label">Term</td>
+        <td>${escapeHtml(result.term?.name || '')}</td>
+        <td class="label">Academic Session</td>
+        <td>${escapeHtml(result.session?.name || '')}</td>
+        <td class="label">Session</td>
+        <td>${escapeHtml(report.session_label || result.session?.name || '')}</td>
+      </tr>
+      <tr>
+        <td class="label">This term ends on</td>
+        <td>${escapeHtml(result.term?.end_date || '')}</td>
+        <td class="label">Next term begins on</td>
+        <td colspan="3">${escapeHtml(report.next_term_start_date || '')}</td>
+      </tr>
+      <tr>
+        <td class="label">Name of Child</td>
+        <td colspan="5">${escapeHtml(formatStudentName(student))}</td>
+      </tr>
+      <tr>
+        <td class="label">Class</td>
+        <td>${escapeHtml(result.class?.name || '')}</td>
+        <td class="label">Admission Number</td>
+        <td colspan="3">${escapeHtml(student.admission_number || '')}</td>
+      </tr>
+      <tr>
+        <td class="label">Age</td>
+        <td>${age(student.date_of_birth)}</td>
+        ${positionRow}
+        <td colspan="2"></td>
+      </tr>
+      <tr>
+        <td class="label">No. of times school opened</td>
+        <td>${score(report.school_open_days)}</td>
+        <td class="label">Total Attendance</td>
+        <td>${score(totalAttendance)}</td>
+        <td class="label">% Attendance</td>
+        <td>${attendance}</td>
+      </tr>
+    </table>
+
+    <div class="section">COGNITIVE (PERFORMANCE IN SUBJECT)</div>
+
+    <table class="cognitive">
+      <thead>
+        <tr>
+          <th>SUBJECTS</th>
+          <th>1st Test</th>
+          <th>2nd Test</th>
+          <th>3rd Test</th>
+          <th>Exam</th>
+          <th>Total</th>
+          <th>%</th>
+          <th>GRADE</th>
+          <th>REMARKS</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${subjectRows}
+        <tr class="overall">
+          <td class="left">OVERALL TOTAL</td>
+          <td colspan="4"></td>
+          <td>${score(overallTotal)}</td>
+          <td>${score(overallPercentage)}</td>
+          <td colspan="2">${complete ? '' : 'IN PROGRESS'}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="bottom">
+      <div>
+        <div class="section">BEHAVIOURAL ASSESSMENT</div>
+        <table class="behaviour">
+          <thead>
+            <tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th></tr>
+          </thead>
+          <tbody>${behaviour}</tbody>
+        </table>
+      </div>
+
+      <div>
+        <div class="section">KEY TO GRADES</div>
+        <table>
+          <thead><tr><th>Range</th><th>Grade</th><th>Remark</th></tr></thead>
+          <tbody>${gradeKey}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <table class="comments">
+      <tr>
+        <td class="label">Class Teacher's Comment</td>
+        <td>${escapeHtml(assessment?.teacher_comment || '')}</td>
+      </tr>
+      <tr>
+        <td class="label">Class Teacher's Name</td>
+        <td>${escapeHtml(report.class_teacher_name || '')}</td>
+        <td class="label">Signature</td>
+        <td></td>
+      </tr>
+      <tr>
+        <td class="label">Head Teacher's Comment</td>
+        <td>${escapeHtml(assessment?.head_teacher_comment || '')}</td>
+      </tr>
+      <tr>
+        <td class="label">Head Teacher's Signature</td>
+        <td></td>
+      </tr>
+      <tr>
+        <td class="label">Next Term's Fees</td>
+        <td>${escapeHtml(report.fee?.amount ?? settings.next_term_fees ?? '')}</td>
+        <td class="label">Payable on or before</td>
+        <td>${escapeHtml(report.fee?.payment_deadline ?? settings.payment_deadline ?? '')}</td>
+      </tr>
+    </table>
+  </section>`;
 }
 
-export function reportCardsDocument(results: any[], gradeRules: GradeRule[] = [], prototype = false): string {
-  const title = results.length === 1 ? `${formatStudentName(results[0]?.student) || 'Student'} - Progress Report` : 'Complete Class Results';
-  return `<!doctype html><html><head><title>${escapeHtml(title)}</title><style>@page{size:A4 portrait;margin:9mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;font-size:9px;color:#000;margin:0}.report-card{break-after:page}.report-card:last-child{break-after:auto}.sample{text-align:center;font-weight:bold;margin-bottom:4px}.head{display:grid;grid-template-columns:85px 1fr 85px;align-items:center;text-align:center;margin-bottom:8px}.head img{max-width:70px;max-height:70px}.photo{height:84px;border:1px solid #000;display:flex;align-items:center;justify-content:center}.photo img{max-height:82px;max-width:83px}.head h1,.head h2,.head p{margin:2px 0}.head h1{font-size:13px}.head h2{font-size:12px}.grid,table{width:100%;border-collapse:collapse}td,th{border:1px solid #000;padding:2px;text-align:center;vertical-align:middle}th{font-weight:bold}.left{text-align:left;font-weight:bold}.section{text-align:center;font-weight:bold;margin:10px 0 3px}.info td{height:16px}.info .label{font-weight:bold;text-align:left}.cognitive th{height:34px}.overall td{font-weight:bold}.bottom{display:grid;grid-template-columns:3fr 1.3fr;gap:24px;margin-top:28px}.behaviour td{height:16px}.comments{margin-top:18px}.comments td{height:18px;text-align:left}.comments .label{width:37%;font-weight:bold}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${results.map((result) => reportCardDocument(result, gradeRules, prototype)).join('')}</body></html>`;
+export function reportCardsDocument(
+  results: any[],
+  gradeRules: GradeRule[] = [],
+  prototype = false
+): string {
+  const title =
+    results.length === 1
+      ? `${formatStudentName(results[0]?.student) || 'Student'} - Progress Report`
+      : 'Complete Class Results';
+
+  return `<!doctype html>
+<html>
+<head>
+  <title>${escapeHtml(title)}</title>
+  <style>
+    @page{size:A4 portrait;margin:9mm}
+    *{box-sizing:border-box}
+    body{font-family:Arial,sans-serif;font-size:9px;color:#000;margin:0}
+    .report-card{break-after:page}
+    .report-card:last-child{break-after:auto}
+    .sample{text-align:center;font-weight:bold;margin-bottom:4px}
+    .head{display:grid;grid-template-columns:85px 1fr 85px;align-items:center;text-align:center;margin-bottom:8px}
+    .head img{max-width:70px;max-height:70px}
+    .photo{height:84px;border:1px solid #000;display:flex;align-items:center;justify-content:center}
+    .photo img{max-height:82px;max-width:83px}
+    .head h1,.head h2,.head p{margin:2px 0}
+    .head h1{font-size:13px}
+    .head h2{font-size:12px}
+    table{width:100%;border-collapse:collapse}
+    td,th{border:1px solid #000;padding:2px;text-align:center;vertical-align:middle}
+    th{font-weight:bold}
+    .left{text-align:left;font-weight:bold}
+    .section{text-align:center;font-weight:bold;margin:10px 0 3px}
+    .info td{height:16px}
+    .info .label{font-weight:bold;text-align:left}
+    .cognitive th{height:34px}
+    .overall td{font-weight:bold}
+    .bottom{display:grid;grid-template-columns:3fr 1.3fr;gap:24px;margin-top:28px}
+    .behaviour td{height:16px}
+    .comments{margin-top:18px}
+    .comments td{height:18px;text-align:left}
+    .comments .label{width:37%;font-weight:bold}
+    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style>
+</head>
+<body>
+  ${results.map((result) => reportCardDocument(result, gradeRules, prototype)).join('')}
+</body>
+</html>`;
 }
 
 export function broadsheetDocument(data: any, prototype = false): string {
-  const sample = prototype ? '<div class="sample">SAMPLE / PROTOTYPE — NOT A SCHOOL RECORD</div>' : '';
+  const sample = prototype
+    ? '<div class="sample">SAMPLE / PROTOTYPE - NOT A SCHOOL RECORD</div>'
+    : '';
+
   if (Array.isArray(data.subjects) && data.subjects.length) {
     const subjects = data.subjects;
-    const subjectHeaders = subjects.map((subject: any) => `<th class="group" colspan="6">${escapeHtml(subject.name || 'SUBJECT')}</th>`).join('');
-    const assessmentHeaders = subjects.map(() => '<th>1st Test</th><th>2nd Test</th><th>3rd Test</th><th>Exam</th><th>Total</th><th>%</th>').join('');
-    const rows = (data.students || []).map((item: any, index: number) => {
-      const subjectCells = subjects.map((subject: any) => { const saved = item.scores?.[subject.id]; return `<td>${score(saved?.test1)}</td><td>${score(saved?.test2)}</td><td>${score(saved?.test3)}</td><td>${score(saved?.examination)}</td><td>${score(saved?.total)}</td><td>${score(saved?.percentage)}</td>`; }).join('');
-      const savedScores = subjects.map((subject: any) => item.scores?.[subject.id]);
-      const complete = savedScores.every((saved: any) => saved && saved.total !== null && saved.total !== undefined);
-      const grandTotal = complete ? savedScores.reduce((total: number, saved: any) => total + Number(saved.total), 0) : null;
-      const average = item.result?.term_average ?? (complete ? grandTotal / subjects.length : null);
-      return `<tr><td>${index + 1}</td><td class="name">${escapeHtml(formatStudentName(item.student))}</td>${subjectCells}<td>${score(grandTotal)}</td><td>${score(average)}</td><td>${score(item.result?.term_position)}</td><td></td></tr>`;
+    const subjectPages: any[][] = [];
+    for (let index = 0; index < subjects.length; index += 3) {
+      subjectPages.push(subjects.slice(index, index + 3));
+    }
+    const isThirdTerm = String(data.term?.name || '')
+      .trim()
+      .toLowerCase()
+      .includes('third');
+    const students = [...(data.students || [])].sort((left: any, right: any) =>
+      String(left.student?.first_name || '').localeCompare(String(right.student?.first_name || ''), undefined, { sensitivity: 'base' })
+    );
+    const schoolSettings = data.school_settings || {};
+    const pageHeader = (title: string) => `${sample}<div class="head">${schoolSettings.school_logo ? `<img class="school-logo" src="${escapeHtml(schoolSettings.school_logo)}" alt="School logo">` : ''}<div><h1>${escapeHtml(schoolSettings.organization_name || '')}</h1><h2>${escapeHtml(schoolSettings.school_name || '')}</h2><p>${escapeHtml(schoolSettings.school_address || '')}</p><p>${escapeHtml(schoolSettings.school_section || '')}</p><strong>${title}</strong></div></div><div class="context"><span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span><span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span><span>Term: <strong>${escapeHtml(data.term?.name || '')}</strong></span></div>`;
+    const identityHeaders = '<th rowspan="2">S/N</th><th rowspan="2">NAME OF PUPILS</th><th rowspan="2">ADMISSION NO.</th>';
+    const identityCells = (item: any, index: number) => `<td>${index + 1}</td><td class="name">${escapeHtml(formatStudentName(item.student))}</td><td>${escapeHtml(item.student?.admission_number || '')}</td>`;
+    const pages = subjectPages.map((pageSubjects, pageIndex) => {
+      const subjectHeaders = pageSubjects.map((subject: any) => `<th class="group" colspan="6">${escapeHtml(subject.name || 'SUBJECT')}</th>`).join('');
+      const assessmentHeaders = pageSubjects.map(() => '<th>1st Test</th><th>2nd Test</th><th>3rd Test</th><th>Exam</th><th>Total</th><th>%</th>').join('');
+      const rows = students.map((item: any, index: number) => {
+        const subjectCells = pageSubjects.map((subject: any) => {
+          const saved = item.scores?.[subject.id];
+          return `<td>${score(saved?.test1)}</td><td>${score(saved?.test2)}</td><td>${score(saved?.test3)}</td><td>${score(saved?.examination)}</td><td>${score(saved?.total)}</td><td>${score(saved?.percentage)}</td>`;
+        }).join('');
+        return `<tr>${identityCells(item, index)}${subjectCells}</tr>`;
+      }).join('');
+      return `<section class="horizontal-page">${pageHeader(`FULL CLASS BROADSHEET — SUBJECTS ${pageIndex * 3 + 1}-${pageIndex * 3 + pageSubjects.length}`)}<table class="matrix"><colgroup><col class="serial"><col class="student"><col class="admission">${pageSubjects.map(() => '<col span="6" class="score-column">').join('')}</colgroup><thead><tr>${identityHeaders}${subjectHeaders}</tr><tr>${assessmentHeaders}</tr></thead><tbody>${rows}</tbody></table></section>`;
     }).join('');
-    return `<!doctype html><html><head><title>Full Class Broadsheet</title><style>@page{size:A4 landscape;margin:6mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;font-size:7px;color:#000;margin:0}.sample{text-align:center;font-weight:bold;margin-bottom:4px}.head{text-align:center;margin-bottom:4px}.head h1,.head p{margin:1px}.head h1{font-size:12px}.context{display:flex;justify-content:space-between;border:1px solid #000;padding:3px;margin-bottom:4px}.matrix{width:max-content;min-width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:2px;text-align:center;white-space:nowrap;background:#fff}th{font-weight:bold}.name{text-align:left;min-width:150px;font-weight:bold;position:sticky;left:0}.matrix thead th{position:sticky;top:0}.matrix thead{display:table-header-group}tr{break-inside:avoid}.group{font-size:8px}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.name{position:static}}</style></head><body>${sample}<div class="head"><h1>CHILDREN EVANGELISM MINISTRY INTERNATIONAL — TOTAL CHILD SCHOOL</h1><p>FULL CLASS BROADSHEET</p></div><div class="context"><span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span><span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span><span>Term: <strong>${escapeHtml(data.term?.name || '')}</strong></span></div><table class="matrix"><thead><tr><th rowspan="2">S/N</th><th rowspan="2">NAME OF PUPILS</th>${subjectHeaders}<th colspan="4">FINAL RESULT</th></tr><tr>${assessmentHeaders}<th>Grand Total</th><th>Overall %</th><th>Position</th><th>Teacher's Comment</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
+    const summaryRows = students.map((item: any, index: number) => {
+        const savedScores = subjects.map(
+          (subject: any) => item.scores?.[subject.id]
+        );
+
+        const complete =
+          savedScores.length > 0 &&
+          savedScores.every(
+            (saved: any) => saved && hasValue(saved.total)
+          );
+
+        const grandTotal = complete
+          ? savedScores.reduce(
+              (total: number, saved: any) => total + Number(saved.total),
+              0
+            )
+          : null;
+
+        const average =
+          item.result?.term_average ??
+          (complete ? grandTotal / subjects.length : null);
+
+        const allTestComponentsPresent =
+          savedScores.length > 0 &&
+          savedScores.every(
+            (saved: any) =>
+              saved &&
+              hasValue(saved.test1) &&
+              hasValue(saved.test2) &&
+              hasValue(saved.test3)
+          );
+
+        const allExamComponentsPresent =
+          savedScores.length > 0 &&
+          savedScores.every(
+            (saved: any) => saved && hasValue(saved.examination)
+          );
+
+        const allThirdTestComponentsPresent =
+          savedScores.length > 0 &&
+          savedScores.every(
+            (saved: any) => saved && hasValue(saved.test3)
+          );
+
+        const totalTest = allTestComponentsPresent
+          ? savedScores.reduce(
+              (total: number, saved: any) =>
+                total +
+                Number(saved.test1) +
+                Number(saved.test2) +
+                Number(saved.test3),
+              0
+            )
+          : null;
+
+        const examTotal = allExamComponentsPresent
+          ? savedScores.reduce(
+              (total: number, saved: any) =>
+                total + Number(saved.examination),
+              0
+            )
+          : null;
+
+        const thirdTestTotal = allThirdTestComponentsPresent
+          ? savedScores.reduce(
+              (total: number, saved: any) => total + Number(saved.test3),
+              0
+            )
+          : null;
+
+        return `<tr>${identityCells(item, index)}<td>${score(thirdTestTotal)}</td><td>${score(totalTest)}</td><td>${score(examTotal)}</td><td>${score(grandTotal)}</td><td>${score(average)}</td>${isThirdTerm ? `<td>${score(item.result?.term_position)}</td>` : ''}<td class="comment">${escapeHtml(item.teacher_comment || '')}</td></tr>`;
+      }).join('');
+    const summaryColumnCount = isThirdTerm ? 7 : 6;
+
+    return `<!doctype html>
+<html>
+<head>
+  <title>Full Class Broadsheet</title>
+  <style>
+    @page{size:A3 landscape;margin:8mm}
+    *{box-sizing:border-box}
+    body{font-family:Arial,sans-serif;font-size:8px;color:#000;margin:0}
+    .sample{text-align:center;font-weight:bold;margin-bottom:4px}
+    .horizontal-page{break-after:page;page-break-after:always;width:100%}
+    .horizontal-page:last-child{break-after:auto;page-break-after:auto}
+    .head{display:flex;align-items:center;justify-content:center;gap:10px;text-align:center;margin-bottom:4px}.school-logo{width:18mm;height:18mm;object-fit:contain}
+    .head h1,.head p{margin:1px}
+    .head h1{font-size:13px}.head h2{font-size:11px;margin:1px}
+    .context{display:flex;justify-content:space-between;border:1px solid #000;padding:4px;margin-bottom:5px}
+    .matrix{width:100%;border-collapse:collapse;table-layout:fixed}
+    th,td{border:1px solid #000;padding:2px;text-align:center;white-space:nowrap;background:#fff}
+    th{font-weight:bold}
+    .name{text-align:left;font-weight:bold;white-space:normal}
+    .serial{width:8mm}.student{width:50mm}.admission{width:25mm}.score-column{width:auto}
+    .comment{text-align:left;white-space:normal}
+    .matrix thead{display:table-header-group}
+    tr{break-inside:avoid}
+    .group{font-size:8px}
+    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style>
+</head>
+<body>
+  ${pages}
+  <section class="horizontal-page">${pageHeader('FULL CLASS BROADSHEET — FINAL SUMMARY')}<table class="matrix"><colgroup><col class="serial"><col class="student"><col class="admission"><col span="${summaryColumnCount}"></colgroup><thead><tr>${identityHeaders}<th colspan="${summaryColumnCount}">FINAL RESULT</th></tr><tr><th>3rd Test</th><th>Total Test</th><th>Exam</th><th>Total</th><th>Overall %</th>${isThirdTerm ? '<th>Position</th>' : ''}<th>Teacher's Comment</th></tr></thead><tbody>${summaryRows}</tbody></table></section>
+</body>
+</html>`;
   }
-  const rows = (data.students || []).map((item: any, index: number) => { const saved = item.score; return `<tr><td>${index + 1}</td><td class="name">${escapeHtml(formatStudentName(item.student))}</td><td>${score(saved?.test1)}</td><td>${score(saved?.test2)}</td><td>${score(saved?.test3)}</td><td>${score(saved?.examination)}</td><td>${saved ? score(saved.total) : ''}</td><td>${saved?.percentage === null || saved?.percentage === undefined ? '' : score(saved.percentage)}</td></tr>`; }).join('');
-  return `<!doctype html><html><head><title>Class Broadsheet</title><style>@page{size:A4 landscape;margin:7mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;font-size:8px;color:#000;margin:0}.sample{text-align:center;font-weight:bold;margin-bottom:4px}.head{text-align:center;margin-bottom:5px}.head h1,.head p{margin:1px}.head h1{font-size:13px}.context{display:flex;justify-content:space-between;border:1px solid #000;padding:3px;margin-bottom:5px}.wrap{overflow:visible}table{width:100%;border-collapse:collapse;table-layout:auto}th,td{border:1px solid #000;padding:2px;text-align:center;white-space:nowrap}th{font-weight:bold;background:#fff}.name{text-align:left;min-width:145px;font-weight:bold}thead{display:table-header-group}tr{break-inside:avoid}.group{font-size:9px}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body>${sample}<div class="head"><h1>CHILDREN EVANGELISM MINISTRY INTERNATIONAL — TOTAL CHILD SCHOOL</h1><p>CLASS BROADSHEET</p></div><div class="context"><span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span><span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span><span>Term: <strong>${escapeHtml(data.term?.name || '')}</strong></span><span>Subject: <strong>${escapeHtml(data.subject?.name || '')}</strong></span></div><div class="wrap"><table><thead><tr><th rowspan="2">S/N</th><th rowspan="2">NAME OF PUPILS</th><th class="group" colspan="6">${escapeHtml(data.subject?.name || 'SUBJECT')}</th></tr><tr><th>1st Test</th><th>2nd Test</th><th>3rd Test</th><th>Exam</th><th>Total</th><th>%</th></tr></thead><tbody>${rows}</tbody></table></div></body></html>`;
+
+  const rows = (data.students || [])
+    .map((item: any, index: number) => {
+      const saved = item.score;
+
+      return `<tr>
+        <td>${index + 1}</td>
+        <td class="name">${escapeHtml(formatStudentName(item.student))}</td>
+        <td>${score(saved?.test1)}</td>
+        <td>${score(saved?.test2)}</td>
+        <td>${score(saved?.test3)}</td>
+        <td>${score(saved?.examination)}</td>
+        <td>${saved ? score(saved.total) : ''}</td>
+        <td>${saved?.percentage === null || saved?.percentage === undefined ? '' : score(saved.percentage)}</td>
+      </tr>`;
+    })
+    .join('');
+  const schoolSettings = data.school_settings || {};
+  const schoolLogo = schoolSettings.school_logo
+    ? `<img src="${escapeHtml(schoolSettings.school_logo)}" alt="School logo" style="max-width:18mm;max-height:18mm;object-fit:contain">`
+    : '';
+
+  return `<!doctype html>
+<html>
+<head>
+  <title>Class Broadsheet</title>
+  <style>
+    @page{size:A3 landscape;margin:8mm}
+    *{box-sizing:border-box}
+    body{font-family:Arial,sans-serif;font-size:9px;color:#000;margin:0}
+    .sample{text-align:center;font-weight:bold;margin-bottom:4px}
+    .head{text-align:center;margin-bottom:5px}
+    .head h1,.head p{margin:1px}
+    .head h1{font-size:13px}
+    .context{display:flex;justify-content:space-between;border:1px solid #000;padding:3px;margin-bottom:5px}
+    .wrap{overflow:visible}
+    table{width:100%;border-collapse:collapse;table-layout:auto}
+    th,td{border:1px solid #000;padding:2px;text-align:center;white-space:nowrap}
+    th{font-weight:bold;background:#fff}
+    .name{text-align:left;min-width:145px;font-weight:bold}
+    thead{display:table-header-group}
+    tr{break-inside:avoid}
+    .group{font-size:9px}
+    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style>
+</head>
+<body>
+  ${sample}
+  <div class="head">
+    ${schoolLogo}
+    <h1>${escapeHtml(schoolSettings.organization_name || '')} ${escapeHtml(schoolSettings.school_name || '')}</h1>
+    <p>${escapeHtml(schoolSettings.school_address || '')}</p>
+    <p>${escapeHtml(schoolSettings.school_section || '')}</p>
+    <p>CLASS BROADSHEET</p>
+  </div>
+  <div class="context">
+    <span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span>
+    <span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span>
+    <span>Term: <strong>${escapeHtml(data.term?.name || '')}</strong></span>
+    <span>Subject: <strong>${escapeHtml(data.subject?.name || '')}</strong></span>
+  </div>
+  <div class="wrap">
+    <table>
+      <thead>
+        <tr>
+          <th rowspan="2">S/N</th>
+          <th rowspan="2">NAME OF PUPILS</th>
+          <th class="group" colspan="6">${escapeHtml(data.subject?.name || 'SUBJECT')}</th>
+        </tr>
+        <tr>
+          <th>1st Test</th>
+          <th>2nd Test</th>
+          <th>3rd Test</th>
+          <th>Exam</th>
+          <th>Total</th>
+          <th>%</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+</body>
+</html>`;
 }
 
-export function openPrintableDocument(html: string, width = 1100, height = 900) { const popup = window.open('', '_blank', `width=${width},height=${height}`); if (!popup) return false; popup.document.write(html); popup.document.close(); popup.focus(); window.setTimeout(() => popup.print(), 300); return true; }
+export function openPrintableDocument(
+  html: string,
+  width = 1100,
+  height = 900
+) {
+  const popup = window.open(
+    '',
+    '_blank',
+    `width=${width},height=${height}`
+  );
+
+  if (!popup) return false;
+
+  popup.document.write(html);
+  popup.document.close();
+  popup.focus();
+
+  window.setTimeout(() => popup.print(), 300);
+
+  return true;
+}

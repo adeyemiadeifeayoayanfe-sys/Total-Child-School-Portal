@@ -4,6 +4,7 @@ import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
 import { checkAllBroadsheetsApproved } from './broadsheetService';
 import { getSchoolSettings, getGradingRules } from './settingsService';
+import { calculateCumulativeAverage as meanCumulativeAverage, calculateSubjectTotal, calculateTermAverage, calculateCompetitionPositions } from '../utils/resultCalculations';
 
 interface GenerateResultInput {
   student_id: string;
@@ -47,16 +48,17 @@ async function calculateGrade(percentage: number): Promise<string> {
 async function calculateCumulativeAverage(
   studentId: string,
   sessionId: string,
-  termName: string
+  termName: string,
+  currentTermAverage: number | null
 ): Promise<number | null> {
-  if (termName !== 'third') {
+  if (termName.toLowerCase() !== 'third') {
     return null;
   }
 
   // Get all terms in this session
   const { data: terms } = await supabaseAdmin
     .from('terms')
-    .select('*')
+    .select('id, name')
     .eq('session_id', sessionId)
     .order('start_date', { ascending: true });
 
@@ -66,59 +68,55 @@ async function calculateCumulativeAverage(
 
   const firstTerm = terms[0];
   const secondTerm = terms[1];
-  const thirdTerm = terms[2];
-
-  // Get results from all three terms
   const { data: results } = await supabaseAdmin
     .from('results')
     .select('term_average, term_id')
     .eq('student_id', studentId)
-    .in('term_id', [firstTerm.id, secondTerm.id, thirdTerm.id])
+    .eq('session_id', sessionId)
+    .in('term_id', [firstTerm.id, secondTerm.id])
     .in('status', ['generated', 'reviewed', 'published']);
-
-  if (!results || results.length < 3) {
-    return null;
-  }
-
-  const firstAvg = results.find(r => r.term_id === firstTerm.id)?.term_average;
-  const secondAvg = results.find(r => r.term_id === secondTerm.id)?.term_average;
-  const thirdAvg = results.find(r => r.term_id === thirdTerm.id)?.term_average;
-
-  if (firstAvg == null || secondAvg == null || thirdAvg == null) {
-    return null;
-  }
-
-  return (firstAvg + secondAvg + thirdAvg) / 3;
+  const firstAvg = results?.find(r => r.term_id === firstTerm.id)?.term_average;
+  const secondAvg = results?.find(r => r.term_id === secondTerm.id)?.term_average;
+  return meanCumulativeAverage(firstAvg, secondAvg, currentTermAverage);
 }
 
 async function calculatePosition(
   classId: string,
   termId: string,
-  studentAverage: number
-): Promise<number> {
+  studentAverage: number,
+  studentId: string
+): Promise<number | null> {
   const { data: allResults } = await supabaseAdmin
     .from('results')
-    .select('term_average')
+    .select('student_id, term_average')
     .eq('class_id', classId)
     .eq('term_id', termId)
+    .in('status', ['generated', 'reviewed', 'published'])
     .not('term_average', 'is', null);
+  if (!allResults) return null;
+  const higherScores = allResults.filter((result: any) => result.student_id !== studentId && Number(result.term_average) > studentAverage).length;
+  return higherScores + 1;
+}
 
-  if (!allResults || allResults.length === 0) {
-    return 1;
+async function recalculateClassPositions(classId: string, sessionId: string, termId: string) {
+  const [{ data: enrollments, error: enrollmentError }, { data: results, error: resultError }] = await Promise.all([
+    supabaseAdmin.from('enrollments').select('student_id').eq('class_id', classId).eq('session_id', sessionId).is('unenrolled_at', null),
+    supabaseAdmin.from('results').select('id, student_id, term_average').eq('class_id', classId).eq('term_id', termId).in('status', ['generated', 'reviewed', 'published']),
+  ]);
+  if (enrollmentError || resultError) throw new AppError('Failed to recalculate class positions', 500);
+  const enrolledIds = new Set((enrollments || []).map((row: any) => row.student_id));
+  const positions = calculateCompetitionPositions((results || []).map((row: any) => ({ student_id: row.student_id, average: row.term_average === null ? null : Number(row.term_average) })), [...enrolledIds]);
+  for (const result of results || []) {
+    const position = positions.get(result.student_id) ?? null;
+    const { error } = await supabaseAdmin.from('results').update({ term_position: position }).eq('id', result.id);
+    if (error) throw new AppError('Failed to save recalculated class positions', 500);
   }
-
-  const averages = allResults
-    .map(r => r.term_average)
-    .filter(a => a !== null)
-    .sort((a, b) => b - a);
-
-  const position = averages.findIndex(avg => avg <= studentAverage) + 1;
-  return position > 0 ? position : averages.length + 1;
 }
 
 export async function generateIndividualResult(
   input: GenerateResultInput,
-  generatedBy: string
+  generatedBy: string,
+  regenerationReason?: string
 ) {
   // Verify all broadsheets submitted
   const broadsheetCheck = await checkAllBroadsheetsApproved(
@@ -154,6 +152,7 @@ export async function generateIndividualResult(
   if (!term) {
     throw new NotFoundError('Term not found');
   }
+  if (term.session_id !== input.session_id) throw new ValidationError('Selected term does not belong to the selected academic session');
 
   // Get session info
   const { data: session } = await supabaseAdmin
@@ -199,10 +198,6 @@ export async function generateIndividualResult(
     .eq('session_id', input.session_id)
     .eq('term_id', input.term_id);
 
-  if (!scores || scores.length === 0) {
-    throw new ValidationError('No scores found for this student in this term');
-  }
-
   const { data: requiredSubjects } = await supabaseAdmin
     .from('class_subject_assignments')
     .select('subject_id')
@@ -211,19 +206,21 @@ export async function generateIndividualResult(
     .eq('is_active', true);
 
   const requiredSubjectIds = (requiredSubjects || []).map((subject) => subject.subject_id);
-  const scoreSubjectIds = new Set(scores.map((score) => score.subject_id));
-  const missingScoreSubjectIds = requiredSubjectIds.filter((subjectId) => !scoreSubjectIds.has(subjectId));
-
-  if (missingScoreSubjectIds.length > 0) {
-    throw new ValidationError('Cannot generate result until all class subjects have scores');
+  if (!requiredSubjectIds.length) throw new ValidationError('No active subjects are configured for this class and session');
+  const scoreBySubject = new Map((scores || []).map((score: any) => [score.subject_id, score]));
+  const missingSubjects = requiredSubjectIds.filter((subjectId) => {
+    const score = scoreBySubject.get(subjectId);
+    return !score || calculateSubjectTotal(score) === null;
+  });
+  if (missingSubjects.length) {
+    throw new ValidationError(`Cannot generate result: ${missingSubjects.length} subject(s) have missing assessment components`);
   }
 
   // Calculate subject results
   const subjectResults = [];
-  let totalPercentage = 0;
-
-  for (const score of scores) {
-    const percentage = score.total; // Already calculated as total
+  const completeScores = requiredSubjectIds.map((subjectId) => scoreBySubject.get(subjectId));
+  for (const score of completeScores) {
+    const percentage = calculateSubjectTotal(score)!;
     const grade = await calculateGrade(percentage);
     
     subjectResults.push({
@@ -232,24 +229,24 @@ export async function generateIndividualResult(
       test2: score.test2,
       test3: score.test3,
       examination: score.examination,
-      total: score.total,
+      total: percentage,
       percentage: percentage,
       grade: grade,
     });
-
-    totalPercentage += percentage;
   }
+  const termAverage = calculateTermAverage(completeScores);
+  if (termAverage === null) throw new ValidationError('Cannot calculate an average from incomplete subject scores');
 
-  const termAverage = totalPercentage / scores.length;
-
-  // Calculate position
-  const position = await calculatePosition(input.class_id, input.term_id, termAverage);
+  const position = term.name.toLowerCase() === 'third'
+    ? await calculatePosition(input.class_id, input.term_id, termAverage, input.student_id)
+    : null;
 
   // Calculate cumulative average for third term
   const cumulativeAverage = await calculateCumulativeAverage(
     input.student_id,
     input.session_id,
-    term.name
+    term.name,
+    termAverage
   );
 
   // Get attendance stats
@@ -271,6 +268,12 @@ export async function generateIndividualResult(
     .single();
 
   if (existingResult) {
+    const { data: priorSubjects, error: priorSubjectsError } = await supabaseAdmin
+      .from('result_subjects')
+      .select('*')
+      .eq('result_id', existingResult.id);
+    if (priorSubjectsError) throw new AppError('Failed to preserve previous result version', 500);
+
     // Update existing result
     const { data: updated, error } = await supabaseAdmin
       .from('results')
@@ -304,35 +307,45 @@ export async function generateIndividualResult(
       ...sr,
     }));
 
-    await supabaseAdmin.from('result_subjects').insert(resultSubjectInserts);
+    const { error: subjectInsertError } = await supabaseAdmin.from('result_subjects').insert(resultSubjectInserts);
+    if (subjectInsertError) throw new AppError('Failed to save regenerated subject results', 500);
 
     // Create version record
-    const { data: versions } = await supabaseAdmin
+    const { data: versions, error: versionsError } = await supabaseAdmin
       .from('result_versions')
       .select('version_number')
       .eq('result_id', updated.id)
       .order('version_number', { ascending: false })
       .limit(1);
+    if (versionsError) throw new AppError('Failed to read result version history', 500);
 
     const newVersionNumber = (versions?.[0]?.version_number || 0) + 1;
 
-    await supabaseAdmin.from('result_versions').insert({
+    const { error: versionError } = await supabaseAdmin.from('result_versions').insert({
       result_id: updated.id,
       version_number: newVersionNumber,
       generated_by: generatedBy,
       generated_at: new Date().toISOString(),
+      reason: regenerationReason || null,
       data_snapshot: {
+        previous_result: existingResult,
+        previous_subjects: priorSubjects || [],
         result: updated,
         subjects: subjectResults,
       },
     });
+    if (versionError) throw new AppError('Result was recalculated but its version history could not be saved', 500);
 
     await logAudit(generatedBy, {
       action: 'result_regenerated',
       entity_type: 'result',
       entity_id: updated.id,
-      metadata: { student_id: input.student_id, term_id: input.term_id },
+      old_value: existingResult,
+      new_value: updated,
+      metadata: { student_id: input.student_id, term_id: input.term_id, reason: regenerationReason || null },
     });
+
+    if (term.name.toLowerCase() === 'third') await recalculateClassPositions(input.class_id, input.session_id, input.term_id);
 
     return updated;
   } else {
@@ -367,19 +380,22 @@ export async function generateIndividualResult(
       ...sr,
     }));
 
-    await supabaseAdmin.from('result_subjects').insert(resultSubjectInserts);
+    const { error: subjectInsertError } = await supabaseAdmin.from('result_subjects').insert(resultSubjectInserts);
+    if (subjectInsertError) throw new AppError('Result was created but its subject breakdown could not be saved', 500);
 
     // Create version 1
-    await supabaseAdmin.from('result_versions').insert({
+    const { error: initialVersionError } = await supabaseAdmin.from('result_versions').insert({
       result_id: created.id,
       version_number: 1,
       generated_by: generatedBy,
       generated_at: new Date().toISOString(),
+      reason: null,
       data_snapshot: {
         result: created,
         subjects: subjectResults,
       },
     });
+    if (initialVersionError) throw new AppError('Result was generated but its version history could not be saved', 500);
 
     await logAudit(generatedBy, {
       action: 'result_generated',
@@ -388,6 +404,7 @@ export async function generateIndividualResult(
       metadata: { student_id: input.student_id, term_id: input.term_id },
     });
 
+    if (term.name.toLowerCase() === 'third') await recalculateClassPositions(input.class_id, input.session_id, input.term_id);
     return created;
   }
 }
@@ -436,7 +453,9 @@ export async function generateBulkClassResults(
     }>,
   };
 
-  for (const enrollment of enrollments as unknown as Array<{
+  const orderedEnrollments = (enrollments as unknown as Array<{ student: { id: string; first_name: string; last_name: string } }>)
+    .sort((left, right) => String(left.student?.first_name || '').localeCompare(String(right.student?.first_name || ''), undefined, { sensitivity: 'base' }));
+  for (const enrollment of orderedEnrollments as Array<{
     student: {
       id: string;
       first_name: string;
@@ -509,6 +528,7 @@ export async function reviewResult(resultId: string, reviewedBy: string) {
   if (result.status !== 'generated') {
     throw new ConflictError('Only generated results can be reviewed');
   }
+  await assertGeneratedResultComplete(result);
 
   const { data: updated, error } = await supabaseAdmin
     .from('results')
@@ -548,6 +568,7 @@ export async function publishResult(resultId: string, publishedBy: string) {
   if (result.status !== 'reviewed') {
     throw new ConflictError('Result must be reviewed before publishing');
   }
+  await assertGeneratedResultComplete(result);
 
   const { data: updated, error } = await supabaseAdmin
     .from('results')
@@ -599,6 +620,23 @@ export async function publishResult(resultId: string, publishedBy: string) {
   return updated;
 }
 
+async function assertGeneratedResultComplete(result: any) {
+  if (typeof result.term_average !== 'number' || !Number.isFinite(result.term_average)) {
+    throw new ValidationError('Result cannot be reviewed or published without a valid term average');
+  }
+  const [{ data: assignments, error: assignmentError }, { data: rows, error: rowsError }] = await Promise.all([
+    supabaseAdmin.from('class_subject_assignments').select('subject_id').eq('class_id', result.class_id).eq('session_id', result.session_id).eq('is_active', true),
+    supabaseAdmin.from('result_subjects').select('subject_id, test1, test2, test3, examination').eq('result_id', result.id),
+  ]);
+  if (assignmentError || rowsError) throw new AppError('Unable to validate result completeness', 500);
+  const rowsBySubject = new Map((rows || []).map((row: any) => [row.subject_id, row]));
+  const valid = (assignments || []).length > 0 && (assignments || []).every((assignment: any) => {
+    const row: any = rowsBySubject.get(assignment.subject_id);
+    return Boolean(row && calculateSubjectTotal(row) !== null);
+  });
+  if (!valid) throw new ValidationError('Result cannot be reviewed or published while required subject assessment components are missing');
+}
+
 export async function getResultById(resultId: string) {
   const { data: result, error } = await supabaseAdmin
     .from('results')
@@ -625,11 +663,11 @@ export async function getResultById(resultId: string) {
 }
 
 async function getReportCardContext(classId: string, sessionId: string, termId: string) {
-  const [settings, termsResponse, classTeacherResponse, attendanceDaysResponse] = await Promise.all([
+  const [settings, termsResponse, classTeacherResponse, termSettingsResponse] = await Promise.all([
     getSchoolSettings(),
     supabaseAdmin.from('terms').select('id, name, start_date, end_date').eq('session_id', sessionId).order('start_date', { ascending: true }),
     supabaseAdmin.from('teacher_class_assignments').select('teacher:teachers(profile:profiles(first_name, last_name))').eq('class_id', classId).eq('session_id', sessionId).eq('is_class_teacher', true).is('unassigned_at', null).maybeSingle(),
-    supabaseAdmin.from('attendance').select('attendance_date').eq('class_id', classId).eq('session_id', sessionId).eq('term_id', termId),
+    supabaseAdmin.from('term_report_settings').select('school_open_days').eq('session_id', sessionId).eq('term_id', termId).maybeSingle(),
   ]);
   const terms = termsResponse.data || [];
   const termIndex = terms.findIndex((item: any) => item.id === termId);
@@ -639,26 +677,32 @@ async function getReportCardContext(classId: string, sessionId: string, termId: 
     settings,
     next_term_start_date: nextTerm?.start_date || null,
     class_teacher_name: [profile?.first_name, profile?.last_name].filter(Boolean).join(' '),
-    school_open_days: new Set((attendanceDaysResponse.data || []).map((item: any) => item.attendance_date)).size,
+    school_open_days: termSettingsResponse.data?.school_open_days ?? null,
   };
 }
 
 async function enrichResultForReportCard(result: any) {
-  const reportCard = await getReportCardContext(result.class_id, result.session_id, result.term_id);
-  return { ...result, report_card: reportCard };
+  const [reportCard, overrideResponse, feeResponse] = await Promise.all([
+    getReportCardContext(result.class_id, result.session_id, result.term_id),
+    supabaseAdmin.from('student_fee_overrides').select('amount, payment_deadline').eq('student_id', result.student_id).eq('class_id', result.class_id).eq('session_id', result.session_id).eq('term_id', result.term_id).maybeSingle(),
+    supabaseAdmin.from('class_fee_schedules').select('amount, payment_deadline').eq('class_id', result.class_id).eq('session_id', result.session_id).eq('term_id', result.term_id).maybeSingle(),
+  ]);
+  return { ...result, report_card: { ...reportCard, fee: overrideResponse.data || feeResponse.data || null } };
 }
 
 export async function getClassReportCards(input: GenerateBulkResultInput) {
-  const [classResponse, sessionResponse, termResponse, enrollmentResponse, subjectResponse, scoresResponse, resultsResponse, assessmentsResponse, attendanceResponse, reportCard, gradingRules] = await Promise.all([
+  const [classResponse, sessionResponse, termResponse, enrollmentResponse, subjectResponse, scoresResponse, resultsResponse, assessmentsResponse, attendanceResponse, overridesResponse, feeResponse, reportCard, gradingRules] = await Promise.all([
     supabaseAdmin.from('classes').select('*').eq('id', input.class_id).single(),
     supabaseAdmin.from('academic_sessions').select('*').eq('id', input.session_id).single(),
     supabaseAdmin.from('terms').select('*').eq('id', input.term_id).eq('session_id', input.session_id).single(),
     supabaseAdmin.from('enrollments').select('student:students(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
     supabaseAdmin.from('class_subject_assignments').select('subject:subjects(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true),
     supabaseAdmin.from('scores').select('*, subject:subjects(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
-    supabaseAdmin.from('results').select('*, student:students(*), class:classes(*), session:academic_sessions(*), term:terms(*), scores:result_subjects(*, subject:subjects(*)), personal_assessment:personal_assessments(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+    supabaseAdmin.from('results').select('*, student:students(*), class:classes(*), session:academic_sessions(*), term:terms(*), scores:result_subjects(*, subject:subjects(*)), personal_assessment:personal_assessments(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).neq('status', 'archived'),
     supabaseAdmin.from('personal_assessments').select('*').eq('session_id', input.session_id).eq('term_id', input.term_id),
     supabaseAdmin.from('attendance').select('student_id, status').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+    supabaseAdmin.from('student_fee_overrides').select('student_id, amount, payment_deadline').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+    supabaseAdmin.from('class_fee_schedules').select('amount, payment_deadline').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).maybeSingle(),
     getReportCardContext(input.class_id, input.session_id, input.term_id),
     getGradingRules(),
   ]);
@@ -668,6 +712,7 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
   const scoresByStudent = new Map<string, any[]>();
   for (const savedScore of scoresResponse.data || []) scoresByStudent.set(savedScore.student_id, [...(scoresByStudent.get(savedScore.student_id) || []), savedScore]);
   const assessmentsByStudent = new Map((assessmentsResponse.data || []).map((item: any) => [item.student_id, item]));
+  const overrides = new Map((overridesResponse.data || []).map((item: any) => [item.student_id, item]));
   const attendanceByStudent = new Map<string, { days: number; present: number }>();
   for (const record of attendanceResponse.data || []) {
     const attendance = attendanceByStudent.get(record.student_id) || { days: 0, present: 0 };
@@ -679,7 +724,7 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
   const cards = (enrollmentResponse.data || []).map((enrollment: any) => {
     const student = enrollment.student;
     const persisted = resultsByStudent.get(student.id);
-    if (persisted) return { ...persisted, report_card: reportCard };
+    if (persisted) return { ...persisted, report_card: { ...reportCard, fee: overrides.get(student.id) || feeResponse.data || null } };
     const scoreBySubject = new Map((scoresByStudent.get(student.id) || []).map((item: any) => [item.subject_id, item]));
     const previewScores = subjects.map((subject: any) => {
       const saved = scoreBySubject.get(subject.id);
@@ -703,7 +748,7 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
       term_average: null,
       term_position: null,
       status: 'in_progress',
-      report_card: reportCard,
+      report_card: { ...reportCard, fee: overrides.get(student.id) || feeResponse.data || null },
     };
   }).sort((left: any, right: any) => `${left.student?.first_name || ''} ${left.student?.middle_name || ''} ${left.student?.last_name || ''}`.localeCompare(`${right.student?.first_name || ''} ${right.student?.middle_name || ''} ${right.student?.last_name || ''}`));
   return { cards, grading_rules: gradingRules };
@@ -738,7 +783,9 @@ export async function getResults(filters?: {
     throw new AppError('Failed to fetch results', 500);
   }
 
-  return data || [];
+  return (data || []).sort((left: any, right: any) =>
+    String(left.student?.first_name || '').localeCompare(String(right.student?.first_name || ''), undefined, { sensitivity: 'base' })
+  );
 }
 
 export async function getResultHistory(resultId: string) {
@@ -781,7 +828,8 @@ export async function regenerateResult(
       session_id: result.session_id,
       term_id: result.term_id,
     },
-    regeneratedBy
+    regeneratedBy,
+    reason.trim()
   );
 }
 

@@ -18,6 +18,19 @@ interface TakeAttendanceInput {
   records: AttendanceRecord[];
 }
 
+async function ensureTeacherAttendanceEditingEnabled(sessionId: string, termId: string) {
+  const { data, error } = await supabaseAdmin
+    .from('term_report_settings')
+    .select('allow_teacher_attendance_editing')
+    .eq('session_id', sessionId)
+    .eq('term_id', termId)
+    .maybeSingle();
+  if (error) throw new AppError('Unable to verify teacher attendance permissions', 500);
+  if (!data?.allow_teacher_attendance_editing) {
+    throw new ForbiddenError('Teachers are not allowed to edit attendance for this term');
+  }
+}
+
 export async function takeAttendance(
   input: TakeAttendanceInput,
   markedBy: string,
@@ -26,6 +39,7 @@ export async function takeAttendance(
   if (requireTeacherAssignment) {
     const teacher = await getTeacherRecordForUser(markedBy);
     await ensureTeacherAssignedToClass(teacher.id, input.class_id, input.session_id);
+    await ensureTeacherAttendanceEditingEnabled(input.session_id, input.term_id);
   }
 
   const attendanceDate = input.attendance_date;
@@ -144,6 +158,7 @@ export async function updateAttendance(
 
   const teacher = await getTeacherRecordForUser(updatedBy);
   await ensureTeacherAssignedToClass(teacher.id, existing.class_id, existing.session_id);
+  await ensureTeacherAttendanceEditingEnabled(existing.session_id, existing.term_id);
 
   const { data: updated, error } = await supabaseAdmin
     .from('attendance')

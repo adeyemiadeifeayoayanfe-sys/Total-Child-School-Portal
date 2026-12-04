@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
 export const updateSchoolSettingsSchema = z.object({
+  organization_name: z.string().optional(),
   school_name: z.string().min(1).optional(),
+  school_section: z.string().optional(),
   school_logo: z.string().optional().nullable(),
   school_address: z.string().optional().nullable(),
   school_phone: z.string().optional().nullable(),

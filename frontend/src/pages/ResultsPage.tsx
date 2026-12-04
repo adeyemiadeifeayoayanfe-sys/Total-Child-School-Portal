@@ -39,6 +39,8 @@ export default function ResultsPage() {
   const role = activeRole || user?.role;
   const isAdmin = role === 'admin' || role === 'super_admin';
   const isParent = role === 'parent';
+  const isThirdTermResult = (result: Result) =>
+    String(result.term?.name || '').trim().toLowerCase().includes('third');
   const fetchClasses = async () => {
     const result = await call('/classes');
     if (result.success && result.data) {
@@ -230,309 +232,6 @@ export default function ResultsPage() {
     if (!openPrintableDocument(reportCardsDocument([result], gradeRules), 900, 1200)) {
       showToast('error', 'Please allow pop-ups to print the report card');
     }
-    return;
-    const student = result.student;
-    const scores = result.scores || [];
-    const assessment = Array.isArray((result as any).personal_assessment)
-      ? (result as any).personal_assessment[0]
-      : (result as any).personal_assessment;
-    const termName = result.term?.name
-      ? `${result.term?.name.charAt(0).toUpperCase()}${result.term?.name.slice(1)} Term`
-      : 'Term';
-    const esc = (value: unknown) =>
-      String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-    const scoreRows = scores
-      .map(
-        (score: any) => `
-          <tr>
-            <td class="subject">${esc(score.subject?.name || '-')}</td>
-            <td>${esc(score.test1 ?? '-')}</td>
-            <td>${esc(score.test2 ?? '-')}</td>
-            <td>${esc(score.test3 ?? '-')}</td>
-            <td>${esc(score.examination ?? '-')}</td>
-            <td class="strong">${esc(score.total ?? '-')}</td>
-            <td class="strong">${esc(score.grade ?? '-')}</td>
-          </tr>
-        `
-      )
-      .join('');
-    const printWindow = window.open(
-      '',
-      '_blank',
-      'width=900,height=1200'
-    );
-    if (!printWindow) {
-      showToast(
-        'error',
-        'Please allow pop-ups to print the report card'
-      );
-      return;
-    }
-    printWindow!.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>
-          ${esc(formatStudentName(student))} - Report Card
-        </title>
-        <style>
-          @page {
-            size: A4 portrait;
-            margin: 12mm;
-          }
-          * {
-            box-sizing: border-box;
-          }
-          body {
-            margin: 0;
-            font-family: Arial, Helvetica, sans-serif;
-            color: #111827;
-            background: white;
-            font-size: 11px;
-          }
-          .report-card {
-            width: 100%;
-          }
-          .school-header {
-            text-align: center;
-            border-bottom: 2px solid #1d4ed8;
-            padding-bottom: 10px;
-            margin-bottom: 12px;
-          }
-          .school-name {
-            font-size: 22px;
-            font-weight: 800;
-            color: #1d4ed8;
-          }
-          .school-subtitle {
-            font-size: 11px;
-            color: #4b5563;
-          }
-          .report-title {
-            margin-top: 9px;
-            font-size: 15px;
-            font-weight: 800;
-            letter-spacing: .5px;
-          }
-          .student-info {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            border: 1px solid #9ca3af;
-            margin-bottom: 12px;
-          }
-          .info-item {
-            padding: 7px 9px;
-            border-bottom: 1px solid #d1d5db;
-          }
-          .info-item:nth-child(odd) {
-            border-right: 1px solid #d1d5db;
-          }
-          .info-label {
-            display: block;
-            font-size: 8px;
-            text-transform: uppercase;
-            color: #6b7280;
-            font-weight: 700;
-            margin-bottom: 2px;
-          }
-          .info-value {
-            font-weight: 700;
-          }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 12px;
-          }
-          th,
-          td {
-            border: 1px solid #9ca3af;
-            padding: 6px 5px;
-            text-align: center;
-          }
-          th {
-            background: #eff6ff;
-            font-size: 9px;
-            font-weight: 800;
-          }
-          td.subject {
-            text-align: left;
-            font-weight: 600;
-          }
-          td.strong {
-            font-weight: 800;
-          }
-          .summary {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            border: 1px solid #9ca3af;
-            margin-bottom: 18px;
-          }
-          .comments { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-          .comment { border: 1px solid #9ca3af; padding: 8px; min-height: 62px; }
-          .comment h3 { margin: 0 0 5px; font-size: 9px; text-transform: uppercase; color: #4b5563; }
-          tr { break-inside: avoid; }
-          .summary-item {
-            padding: 9px 5px;
-            text-align: center;
-            border-right: 1px solid #d1d5db;
-          }
-          .summary-item:last-child {
-            border-right: none;
-          }
-          .summary-label {
-            display: block;
-            font-size: 8px;
-            text-transform: uppercase;
-            color: #6b7280;
-            font-weight: 700;
-            margin-bottom: 4px;
-          }
-          .summary-value {
-            font-size: 15px;
-            font-weight: 800;
-          }
-          .signatures {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 25px;
-            margin-top: 42px;
-          }
-          .signature {
-            text-align: center;
-            border-top: 1px solid #374151;
-            padding-top: 6px;
-            font-size: 9px;
-            font-weight: 700;
-          }
-          .footer {
-            text-align: center;
-            margin-top: 18px;
-            padding-top: 8px;
-            border-top: 1px solid #d1d5db;
-            color: #6b7280;
-            font-size: 8px;
-          }
-          @media print {
-            body {
-              -webkit-print-color-adjust: exact;
-              print-color-adjust: exact;
-            }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="report-card">
-          <div class="school-header">
-            <div class="school-name">CEM Total Child School</div>
-            <div class="school-subtitle">School Management Portal</div>
-            <div class="report-title">STUDENT REPORT CARD</div>
-          </div>
-          <div class="student-info">
-            <div class="info-item">
-              <span class="info-label">Student Name</span>
-              <span class="info-value">
-                ${esc(formatStudentName(student))}
-              </span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Admission Number</span>
-              <span class="info-value">
-                ${esc(student?.admission_number || '-')}
-              </span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Class</span>
-              <span class="info-value">
-                ${esc(result.class?.name || '-')}
-              </span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Academic Session</span>
-              <span class="info-value">
-                ${esc(result.session?.name || '-')}
-              </span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Term</span>
-              <span class="info-value">
-                ${esc(termName)}
-              </span>
-            </div>
-            <div class="info-item">
-              <span class="info-label">Status</span>
-              <span class="info-value">
-                ${esc(result.status)}
-              </span>
-            </div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Subject</th>
-                <th>1st Test<br>/20</th>
-                <th>2nd Test<br>/20</th>
-                <th>3rd Test<br>/20</th>
-                <th>Exam<br>/40</th>
-                <th>Total<br>/100</th>
-                <th>Grade</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${scoreRows}
-            </tbody>
-          </table>
-          <div class="summary">
-            <div class="summary-item">
-              <span class="summary-label">Term Average</span>
-              <span class="summary-value">
-                ${esc(result.term_average ?? '-')}%
-              </span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">Position</span>
-              <span class="summary-value">
-                ${esc(result.term_position ?? '-')}
-              </span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">Attendance</span>
-              <span class="summary-value">
-                ${esc(result.attendance_present)}/${esc(result.attendance_days)}
-              </span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">Cumulative Average</span>
-              <span class="summary-value">
-                ${esc(result.cumulative_average ?? '-')}%
-              </span>
-            </div>
-          </div>
-          <div class="comments">
-            <div class="comment"><h3>Class Teacher's Comment</h3>${esc(assessment?.teacher_comment || 'Not provided')}</div>
-            <div class="comment"><h3>Head Teacher / Principal's Comment</h3>${esc(assessment?.head_teacher_comment || 'Not provided')}</div>
-          </div>
-          <div class="signatures">
-            <div class="signature">Class Teacher</div>
-            <div class="signature">Head Teacher / Principal</div>
-            <div class="signature">Parent / Guardian</div>
-          </div>
-          <div class="footer">
-            CEM Total Child School &bull; Student Academic Report
-          </div>
-        </div>
-      </body>
-      </html>
-    `);
-    printWindow!.document.close();
-    printWindow!.focus();
-    setTimeout(() => {
-      printWindow!.print();
-    }, 300);
   };
   const previewClassReportCards = async () => {
     if (!formData.class_id || !formData.session_id || !formData.term_id) {
@@ -588,11 +287,14 @@ export default function ResultsPage() {
       render: (result: Result) =>
         result.term_average ? `${result.term_average}%` : '-',
     },
-    {
-      key: 'position',
-      header: 'Position',
-      render: (result: Result) => result.term_position ?? '-',
-    },
+    ...(results.some(isThirdTermResult)
+      ? [{
+          key: 'position',
+          header: 'Position',
+          render: (result: Result) =>
+            isThirdTermResult(result) ? result.term_position ?? '-' : '-',
+        }]
+      : []),
     {
       key: 'status',
       header: 'Status',
@@ -961,12 +663,14 @@ export default function ResultsPage() {
                     {selectedResult.term_average}%
                   </p>
                 </div>
-                <div>
-                  <p className="text-sm text-gray-500">Position</p>
-                  <p className="font-semibold text-2xl text-primary-600">
-                    {selectedResult.term_position || '-'}
-                  </p>
-                </div>
+                {isThirdTermResult(selectedResult) && (
+                  <div>
+                    <p className="text-sm text-gray-500">Position</p>
+                    <p className="font-semibold text-2xl text-primary-600">
+                      {selectedResult.term_position ?? '-'}
+                    </p>
+                  </div>
+                )}
                 <div>
                   <p className="text-sm text-gray-500">Status</p>
                   <StatusBadge status={selectedResult.status} />

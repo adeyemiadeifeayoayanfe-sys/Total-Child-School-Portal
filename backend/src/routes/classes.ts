@@ -315,7 +315,7 @@ router.get('/:id/roster', authenticate, async (req: Request, res: Response, next
     res.json({
       success: true,
       data: (data || []).sort((left: any, right: any) =>
-        (left.student?.last_name || '').localeCompare(right.student?.last_name || '')
+        (left.student?.first_name || '').localeCompare(right.student?.first_name || '', undefined, { sensitivity: 'base' })
       ),
     });
   } catch (error) {

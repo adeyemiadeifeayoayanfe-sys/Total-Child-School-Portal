@@ -15,11 +15,11 @@ interface AuditLogData {
 export async function logAudit(
   userId: string | null,
   data: AuditLogData
-): Promise<void> {
-  if (!config.auditLoggingEnabled) return;
+): Promise<boolean> {
+  if (!config.auditLoggingEnabled) return false;
 
   try {
-    await supabaseAdmin.from('audit_logs').insert({
+    const { error } = await supabaseAdmin.from('audit_logs').insert({
       user_id: userId,
       action: data.action,
       entity_type: data.entity_type,
@@ -30,8 +30,13 @@ export async function logAudit(
       ip_address: data.ip_address || null,
       user_agent: data.user_agent || null,
     });
+    if (error) {
+      console.error('Audit logging failed:', error.message);
+      return false;
+    }
+    return true;
   } catch (error) {
     console.error('Audit logging failed:', error);
-    // Don't throw - audit logging should not break the main operation
+    return false;
   }
 }

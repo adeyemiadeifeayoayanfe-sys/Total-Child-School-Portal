@@ -22,6 +22,5 @@ export const reviewResultSchema = z.object({
 });
 
 export const regenerateResultSchema = z.object({
-  result_id: z.string().uuid('Invalid result ID'),
-  reason: z.string().min(1, 'Reason for regeneration is required'),
+  reason: z.string().trim().min(1, 'Reason for regeneration is required').max(1000),
 });

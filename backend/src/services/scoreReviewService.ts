@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '../config/supabase';
 import { AppError, NotFoundError, ValidationError } from '../middleware/errorHandler';
+import { calculateSubjectTotal } from '../utils/resultCalculations';
 
 export interface ScoreReviewFilters {
   session_id?: string;
@@ -12,7 +13,7 @@ export interface ScoreReviewFilters {
 }
 
 function scoreCompleteness(score: any, stage: string): 'saved' | 'incomplete' {
-  const fields = stage === 'examination'
+  const fields = stage === 'classes' ? [] : stage === 'examination'
     ? ['test1', 'test2', 'test3', 'examination']
     : stage === 'third_test'
       ? ['test1', 'test2', 'test3']
@@ -63,7 +64,7 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
   const subjectIds = [...new Set(assignmentList.map((item: any) => item.subject_id))];
   const [{ data: enrollments }, { data: scores }, { data: submissions }, { data: teacherAssignments }] = await Promise.all([
     classIds.length ? supabaseAdmin.from('enrollments').select('class_id, student_id').eq('session_id', sessionId).is('unenrolled_at', null).in('class_id', classIds) : Promise.resolve({ data: [] }),
-    subjectIds.length ? supabaseAdmin.from('scores').select('class_id, subject_id, student_id').eq('session_id', sessionId).eq('term_id', filters.term_id).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
+    subjectIds.length ? supabaseAdmin.from('scores').select('class_id, subject_id, student_id, test1, test2, test3, examination').eq('session_id', sessionId).eq('term_id', filters.term_id).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
     supabaseAdmin.from('broadsheet_submissions').select('id, class_id, subject_id, teacher_id, status, submitted_at').eq('session_id', sessionId).eq('term_id', filters.term_id),
     subjectIds.length ? supabaseAdmin.from('teacher_subject_assignments').select('teacher_id, class_id, subject_id, teacher:teachers(id, profile:profiles(first_name, last_name))').eq('session_id', sessionId).is('unassigned_at', null).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
   ]);
@@ -71,9 +72,11 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
   const enrollmentCounts = new Map<string, number>();
   (enrollments || []).forEach((item: any) => enrollmentCounts.set(item.class_id, (enrollmentCounts.get(item.class_id) || 0) + 1));
   const scoreCounts = new Map<string, number>();
+  const incompleteCounts = new Map<string, number>();
   (scores || []).forEach((item: any) => {
     const key = `${item.class_id}:${item.subject_id}`;
-    scoreCounts.set(key, (scoreCounts.get(key) || 0) + 1);
+    if (scoreCompleteness(item, term!.assessment_stage) === 'saved') scoreCounts.set(key, (scoreCounts.get(key) || 0) + 1);
+    else incompleteCounts.set(key, (incompleteCounts.get(key) || 0) + 1);
   });
   const submissionMap = new Map((submissions || []).map((item: any) => [`${item.class_id}:${item.subject_id}`, item]));
   const teacherMap = new Map((teacherAssignments || []).map((item: any) => [`${item.class_id}:${item.subject_id}`, item]));
@@ -94,8 +97,9 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
       teacher_id: teacher?.teacher_id || submission?.teacher_id || null,
       enrolled_students: enrolled,
       saved_scores: saved,
+      incomplete_scores: incompleteCounts.get(key) || 0,
       missing_scores: Math.max(enrolled - saved, 0),
-      entry_status: saved === 0 ? 'not_started' : saved < enrolled ? 'incomplete' : 'complete',
+      entry_status: saved === 0 && (incompleteCounts.get(key) || 0) === 0 ? 'not_started' : saved < enrolled ? 'incomplete' : 'complete',
       broadsheet: submission || null,
       broadsheet_status: submission?.status || 'unsubmitted',
     };
@@ -154,7 +158,7 @@ export async function getLiveStudentResultReview(studentId: string, input: { cla
   ]);
   if (enrollmentError || assignmentError || scoreError) throw new AppError('Failed to load live student result preview', 500);
   if (!enrollment?.student) throw new NotFoundError('Student is not enrolled in this class for the selected session');
-  const fields = term.assessment_stage === 'examination' ? ['test1', 'test2', 'test3', 'examination'] : term.assessment_stage === 'third_test' ? ['test1', 'test2', 'test3'] : term.assessment_stage === 'second_test' ? ['test1', 'test2'] : term.assessment_stage === 'first_test' ? ['test1'] : [];
+  const fields = ['test1', 'test2', 'test3', 'examination'];
   const scoreBySubject = new Map((scores || []).map((score: any) => [score.subject_id, score]));
   const subjects = (assignments || []).map((assignment: any) => {
     const score = scoreBySubject.get(assignment.subject_id) || null;
@@ -168,7 +172,7 @@ export async function getLiveStudentResultReview(studentId: string, input: { cla
       pending_fields: pending,
       provisional_total: subtotal,
       status: fields.length === 0 ? 'not_started' : pending.length ? (recorded.length ? 'in_progress' : 'not_started') : 'complete',
-      final_total: pending.length ? null : score?.total ?? subtotal,
+      final_total: pending.length ? null : calculateSubjectTotal(score),
     };
   });
   return { student: enrollment.student, term, class_id: input.class_id, subjects, status: subjects.length && subjects.every((item: any) => item.status === 'complete') ? 'complete' : 'in_progress' };

@@ -3,6 +3,7 @@ import { AppError, NotFoundError, ForbiddenError, ConflictError, ValidationError
 import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
 import { ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
+import { calculateSubjectTotal } from '../utils/resultCalculations';
 
 interface SubmitBroadsheetInput {
   class_id: string;
@@ -47,21 +48,20 @@ export async function submitBroadsheet(
 
   const { data: scoreRows } = await supabaseAdmin
     .from('scores')
-    .select('student_id')
+    .select('student_id, test1, test2, test3, examination')
     .eq('class_id', input.class_id)
     .eq('subject_id', input.subject_id)
     .eq('session_id', input.session_id)
     .eq('term_id', input.term_id)
     .in('student_id', studentIds);
 
-  const scoredStudentIds = new Set((scoreRows || []).map((row) => row.student_id));
-  const missingStudentIds = studentIds.filter((studentId) => !scoredStudentIds.has(studentId));
+  const completedStudentIds = new Set((scoreRows || []).filter((row: any) => calculateSubjectTotal(row) !== null).map((row) => row.student_id));
+  const missingStudentIds = studentIds.filter((studentId) => !completedStudentIds.has(studentId));
 
   if (missingStudentIds.length > 0) {
-    throw new ValidationError('Scores must be entered for all enrolled students before submission');
+    throw new ValidationError('All four assessment components must be saved for every enrolled student before submission');
   }
 
-  // Check if broadsheet already exists
   const { data: existing } = await supabaseAdmin
     .from('broadsheet_submissions')
     .select('*')
@@ -80,7 +80,6 @@ export async function submitBroadsheet(
       throw new ForbiddenError('You cannot modify another teacher\'s broadsheet');
     }
 
-    // Update existing broadsheet
     const { data: updated, error } = await supabaseAdmin
       .from('broadsheet_submissions')
       .update({
@@ -116,7 +115,6 @@ export async function submitBroadsheet(
     return updated;
   }
 
-  // Create new broadsheet submission
   const { data: created, error } = await supabaseAdmin
     .from('broadsheet_submissions')
     .insert({
@@ -198,7 +196,6 @@ export async function returnBroadsheet(
     metadata: { reason: returnReason },
   });
 
-  // Notify teacher
   const { data: teacher } = await supabaseAdmin
     .from('teachers')
     .select('user_id')
@@ -257,7 +254,6 @@ export async function approveBroadsheet(
     entity_id: broadsheetId,
   });
 
-  // Notify teacher
   const { data: teacher } = await supabaseAdmin
     .from('teachers')
     .select('user_id')
@@ -351,6 +347,7 @@ export async function getPrintableBroadsheet(broadsheetId: string, teacherId?: s
 
 export async function getBroadsheetPreview(input: SubmitBroadsheetInput, teacherId?: string) {
   if (teacherId) await ensureTeacherAssignedToSubject(teacherId, input.subject_id, input.class_id, input.session_id);
+
   const [{ data: classData }, { data: subject }, { data: session }, { data: term }, { data: classSubject }, { data: submission }] = await Promise.all([
     supabaseAdmin.from('classes').select('id, name').eq('id', input.class_id).single(),
     supabaseAdmin.from('subjects').select('id, name, code').eq('id', input.subject_id).single(),
@@ -359,44 +356,133 @@ export async function getBroadsheetPreview(input: SubmitBroadsheetInput, teacher
     supabaseAdmin.from('class_subject_assignments').select('id').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', input.session_id).eq('is_active', true).maybeSingle(),
     supabaseAdmin.from('broadsheet_submissions').select('*').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', input.session_id).eq('term_id', input.term_id).maybeSingle(),
   ]);
-  if (!classData || !subject || !session || !term || !classSubject || term.session_id !== input.session_id) throw new NotFoundError('Broadsheet context not found');
-  return getPrintableBroadsheetData({ ...input, id: submission?.id || '', status: submission?.status || 'draft', class: classData, subject, session, term }, teacherId);
+
+  if (!classData || !subject || !session || !term || !classSubject || term.session_id !== input.session_id) {
+    throw new NotFoundError('Broadsheet context not found');
+  }
+
+  return getPrintableBroadsheetData({
+    ...input,
+    id: submission?.id || '',
+    status: submission?.status || 'draft',
+    class: classData,
+    subject,
+    session,
+    term,
+  }, teacherId);
 }
 
-export async function getFullPrintableBroadsheet(input: { class_id: string; session_id: string; term_id: string }, teacherId?: string) {
-  const [{ data: classData }, { data: session }, { data: term }, { data: classSubjects }, { data: enrollments, error: enrollmentError }] = await Promise.all([
+export async function getFullPrintableBroadsheet(
+  input: { class_id: string; session_id: string; term_id: string },
+  teacherId?: string
+) {
+  const [{ data: classData }, { data: session }, { data: term }, { data: classSubjects }, { data: enrollments, error: enrollmentError }, { data: schoolSettings }] = await Promise.all([
     supabaseAdmin.from('classes').select('id, name').eq('id', input.class_id).single(),
     supabaseAdmin.from('academic_sessions').select('id, name').eq('id', input.session_id).single(),
     supabaseAdmin.from('terms').select('id, name, session_id, assessment_stage').eq('id', input.term_id).single(),
     supabaseAdmin.from('class_subject_assignments').select('subject_id, subject:subjects(id, name, code)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true),
     supabaseAdmin.from('enrollments').select('student:students(id, admission_number, first_name, middle_name, last_name)').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
+    supabaseAdmin.from('school_settings').select('setting_key, setting_value'),
   ]);
-  if (!classData || !session || !term || term.session_id !== input.session_id) throw new NotFoundError('Broadsheet context not found');
+
+  if (!classData || !session || !term || term.session_id !== input.session_id) {
+    throw new NotFoundError('Broadsheet context not found');
+  }
+
   if (enrollmentError) throw new AppError('Failed to load class roster', 500);
+
   let subjects = classSubjects || [];
+
   if (teacherId) {
     const [{ data: direct }, { data: classTeacher }] = await Promise.all([
       supabaseAdmin.from('teacher_subject_assignments').select('subject_id').eq('teacher_id', teacherId).eq('class_id', input.class_id).eq('session_id', input.session_id).is('unassigned_at', null),
       supabaseAdmin.from('teacher_class_assignments').select('id').eq('teacher_id', teacherId).eq('class_id', input.class_id).eq('session_id', input.session_id).is('unassigned_at', null).maybeSingle(),
     ]);
+
     const allowed = new Set((direct || []).map((item: any) => item.subject_id));
-    if (classTeacher) subjects = subjects;
-    else subjects = subjects.filter((item: any) => allowed.has(item.subject_id));
+
+    if (!classTeacher) {
+      subjects = subjects.filter((item: any) => allowed.has(item.subject_id));
+    }
   }
-  if (!subjects.length) throw new ForbiddenError('No authorized subjects were found for this broadsheet');
+
+  if (!subjects.length) {
+    throw new ForbiddenError('No authorized subjects were found for this broadsheet');
+  }
+
   const subjectIds = subjects.map((item: any) => item.subject_id);
-  const [{ data: scores, error: scoreError }, { data: results }] = await Promise.all([
-    supabaseAdmin.from('scores').select('*').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).in('subject_id', subjectIds),
-    supabaseAdmin.from('results').select('student_id, term_average, term_position, status').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
+
+  const [
+    { data: scores, error: scoreError },
+    { data: results },
+    { data: assessments, error: assessmentError },
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('scores')
+      .select('*')
+      .eq('class_id', input.class_id)
+      .eq('session_id', input.session_id)
+      .eq('term_id', input.term_id)
+      .in('subject_id', subjectIds),
+
+    supabaseAdmin
+      .from('results')
+      .select('student_id, term_average, term_position, status')
+      .eq('class_id', input.class_id)
+      .eq('session_id', input.session_id)
+      .eq('term_id', input.term_id),
+
+    supabaseAdmin
+      .from('personal_assessments')
+      .select('student_id, teacher_comment')
+      .eq('term_id', input.term_id),
   ]);
-  if (scoreError) throw new AppError('Failed to load broadsheet scores', 500);
-  const scoreMap = new Map((scores || []).map((item: any) => [`${item.student_id}:${item.subject_id}`, item]));
-  const resultMap = new Map((results || []).map((item: any) => [item.student_id, item]));
+
+  if (scoreError) {
+    throw new AppError('Failed to load broadsheet scores', 500);
+  }
+
+  if (assessmentError) {
+    throw new AppError('Failed to load broadsheet teacher comments', 500);
+  }
+
+  const scoreMap = new Map(
+    (scores || []).map((item: any) => [`${item.student_id}:${item.subject_id}`, item])
+  );
+
+  const resultMap = new Map(
+    (results || []).map((item: any) => [item.student_id, item])
+  );
+
+  const assessmentMap = new Map(
+    (assessments || []).map((item: any) => [item.student_id, item])
+  );
+
   return {
-    class: classData, session, term,
+    class: classData,
+    session,
+    term,
+    school_settings: Object.fromEntries((schoolSettings || []).map((item: any) => [item.setting_key, item.setting_value])),
     subjects: subjects.map((item: any) => item.subject),
-    students: (enrollments || []).map((item: any) => ({ student: item.student, scores: Object.fromEntries(subjectIds.map((subjectId: string) => [subjectId, scoreMap.get(`${item.student?.id}:${subjectId}`) || null])), result: resultMap.get(item.student?.id) || null }))
-      .sort((left: any, right: any) => `${left.student?.first_name || ''} ${left.student?.middle_name || ''} ${left.student?.last_name || ''}`.localeCompare(`${right.student?.first_name || ''} ${right.student?.middle_name || ''} ${right.student?.last_name || ''}`)),
+
+    students: (enrollments || [])
+      .map((item: any) => ({
+        student: item.student,
+        scores: Object.fromEntries(
+          subjectIds.map((subjectId: string) => [
+            subjectId,
+            scoreMap.get(`${item.student?.id}:${subjectId}`) || null,
+          ])
+        ),
+        result: resultMap.get(item.student?.id) || null,
+        teacher_comment: assessmentMap.get(item.student?.id)?.teacher_comment || '',
+      }))
+      .sort((left: any, right: any) =>
+        `${left.student?.first_name || ''} ${left.student?.middle_name || ''} ${left.student?.last_name || ''}`
+          .localeCompare(
+            `${right.student?.first_name || ''} ${right.student?.middle_name || ''} ${right.student?.last_name || ''}`
+          )
+      ),
   };
 }
 
@@ -407,19 +493,41 @@ async function getPrintableBroadsheetData(broadsheet: any, _teacherId?: string) 
     .eq('class_id', broadsheet.class_id)
     .eq('session_id', broadsheet.session_id)
     .is('unenrolled_at', null);
-  const { data: scores, error: scoreError } = await supabaseAdmin
-    .from('scores')
-    .select('*')
-    .eq('class_id', broadsheet.class_id)
-    .eq('subject_id', broadsheet.subject_id)
-    .eq('session_id', broadsheet.session_id)
-    .eq('term_id', broadsheet.term_id);
-  if (enrollmentError || scoreError) throw new AppError('Failed to prepare broadsheet for printing', 500);
+
+  const [
+    { data: scores, error: scoreError },
+    { data: schoolSettings },
+  ] = await Promise.all([
+    supabaseAdmin
+      .from('scores')
+      .select('*')
+      .eq('class_id', broadsheet.class_id)
+      .eq('subject_id', broadsheet.subject_id)
+      .eq('session_id', broadsheet.session_id)
+      .eq('term_id', broadsheet.term_id),
+    supabaseAdmin.from('school_settings').select('setting_key, setting_value'),
+  ]);
+
+  if (enrollmentError || scoreError) {
+    throw new AppError('Failed to prepare broadsheet for printing', 500);
+  }
+
   const scoreMap = new Map((scores || []).map((score: any) => [score.student_id, score]));
+
   return {
     ...broadsheet,
-    students: (enrollments || []).map((item: any) => ({ student: item.student, score: scoreMap.get(item.student?.id) || null }))
-      .sort((left: any, right: any) => `${left.student?.first_name || ''} ${left.student?.middle_name || ''} ${left.student?.last_name || ''}`.localeCompare(`${right.student?.first_name || ''} ${right.student?.middle_name || ''} ${right.student?.last_name || ''}`)),
+    school_settings: Object.fromEntries((schoolSettings || []).map((item: any) => [item.setting_key, item.setting_value])),
+    students: (enrollments || [])
+      .map((item: any) => ({
+        student: item.student,
+        score: scoreMap.get(item.student?.id) || null,
+      }))
+      .sort((left: any, right: any) =>
+        `${left.student?.first_name || ''} ${left.student?.middle_name || ''} ${left.student?.last_name || ''}`
+          .localeCompare(
+            `${right.student?.first_name || ''} ${right.student?.middle_name || ''} ${right.student?.last_name || ''}`
+          )
+      ),
   };
 }
 
@@ -470,7 +578,6 @@ export async function checkAllBroadsheetsSubmitted(
   sessionId: string,
   termId: string
 ) {
-  // Get all subjects assigned to this class
   const { data: classSubjects } = await supabaseAdmin
     .from('class_subject_assignments')
     .select('subject_id')
@@ -489,7 +596,6 @@ export async function checkAllBroadsheetsSubmitted(
 
   const subjectIds = classSubjects.map(cs => cs.subject_id);
 
-  // Get submitted/approved broadsheets
   const { data: submissions } = await supabaseAdmin
     .from('broadsheet_submissions')
     .select('subject_id, status')
