@@ -615,7 +615,7 @@ export default function DashboardPage() {
                     </p>
                     <p style={{ fontWeight: 600 }}>
                       {child?.latest_result
-                        ? `${child.latest_result.term_average}%`
+                        ? `${Number(child.latest_result.term_average).toFixed(2)}%`
                         : 'No results yet'}
                     </p>
                   </div>

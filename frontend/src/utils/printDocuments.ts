@@ -431,7 +431,7 @@ export function broadsheetDocument(data: any, prototype = false): string {
             )
           : null;
 
-        return `<tr>${identityCells(item, index)}<td>${score(thirdTestTotal)}</td><td>${score(totalTest)}</td><td>${score(examTotal)}</td><td>${score(grandTotal)}</td><td>${score(average)}</td>${isThirdTerm ? `<td>${score(item.result?.term_position)}</td>` : ''}<td class="comment">${escapeHtml(item.teacher_comment || '')}</td></tr>`;
+        return `<tr>${identityCells(item, index)}<td>${score(thirdTestTotal)}</td><td>${score(totalTest)}</td><td>${score(examTotal)}</td><td>${score(grandTotal)}</td><td>${average == null ? '' : Number(average).toFixed(2)}</td>${isThirdTerm ? `<td>${score(item.result?.term_position)}</td>` : ''}<td class="comment">${escapeHtml(item.teacher_comment || '')}</td></tr>`;
       }).join('');
     const summaryColumnCount = isThirdTerm ? 7 : 6;
 

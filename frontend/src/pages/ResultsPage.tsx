@@ -285,7 +285,7 @@ export default function ResultsPage() {
       key: 'average',
       header: 'Average',
       render: (result: Result) =>
-        result.term_average ? `${result.term_average}%` : '-',
+        result.term_average != null ? `${Number(result.term_average).toFixed(2)}%` : '-',
     },
     ...(results.some(isThirdTermResult)
       ? [{
@@ -660,7 +660,7 @@ export default function ResultsPage() {
                 <div>
                   <p className="text-sm text-gray-500">Term Average</p>
                   <p className="font-semibold text-2xl text-primary-600">
-                    {selectedResult.term_average}%
+                    {selectedResult.term_average != null ? `${Number(selectedResult.term_average).toFixed(2)}%` : '—'}
                   </p>
                 </div>
                 {isThirdTermResult(selectedResult) && (
@@ -702,7 +702,7 @@ export default function ResultsPage() {
                         Cumulative Average
                       </p>
                       <p className="font-semibold">
-                        {selectedResult.cumulative_average}%
+                        {Number(selectedResult.cumulative_average).toFixed(2)}%
                       </p>
                     </div>
                   )}
