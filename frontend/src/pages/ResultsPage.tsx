@@ -20,6 +20,7 @@ export default function ResultsPage() {
   const [loading, setLoading] = useState(false);
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   const [showBulkGenerateModal, setShowBulkGenerateModal] = useState(false);
+  const [showBulkPublishModal, setShowBulkPublishModal] = useState(false);
   const [showClassDownloadModal, setShowClassDownloadModal] = useState(false);
   const [selectedResult, setSelectedResult] = useState<Result | null>(null);
   const [showResultDetail, setShowResultDetail] = useState(false);
@@ -179,6 +180,26 @@ export default function ResultsPage() {
     } else {
       showToast('error', res.error || 'Failed to publish result');
     }
+  };
+  const handleBulkPublish = async () => {
+    if (!formData.class_id || !formData.session_id || !formData.term_id) {
+      showToast('error', 'Please select class, session, and term');
+      return;
+    }
+    setSubmitting(true);
+    const response = await call('/results/bulk-publish', {
+      method: 'POST',
+      body: { class_id: formData.class_id, session_id: formData.session_id, term_id: formData.term_id },
+    });
+    if (response.success) {
+      const summary = response.data;
+      showToast(summary.failed ? 'error' : 'success', `Class results published: ${summary.published} of ${summary.total_students}${summary.failed ? `; ${summary.failed} failed` : ''}`);
+      setShowBulkPublishModal(false);
+      await fetchResults();
+    } else {
+      showToast('error', response.error || 'Failed to publish class results');
+    }
+    setSubmitting(false);
   };
   const openRegenerateModal = (result: Result) => {
     setSelectedResult(result);
@@ -371,6 +392,9 @@ export default function ResultsPage() {
               onClick={() => setShowBulkGenerateModal(true)}
             >
               Bulk Generate
+            </Button>
+            <Button variant="outline" onClick={() => setShowBulkPublishModal(true)}>
+              Publish Class Results
             </Button>
             <Button
               variant="primary"
@@ -575,6 +599,15 @@ export default function ResultsPage() {
           >
             Generate Class Results
           </Button>
+        </div>
+      </Modal>
+      <Modal open={showBulkPublishModal} onClose={() => !submitting && setShowBulkPublishModal(false)} title="Publish Complete Class Results">
+        <div className="grid gap-4">
+          <p className="text-sm text-gray-600">Publishes reviewed results for every enrolled student in the selected class. All students must have a reviewed result; incomplete or missing results are not published.</p>
+          <div className="form-group"><label className="form-label">Class</label><select className="form-select" value={formData.class_id} onChange={(event) => setFormData({ ...formData, class_id: event.target.value })}><option value="">Select class...</option>{classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+          <div className="form-group"><label className="form-label">Session</label><select className="form-select" value={formData.session_id} onChange={(event) => { const sessionId = event.target.value; setFormData({ ...formData, session_id: sessionId, term_id: '' }); setTerms(sessions.find((item) => item.id === sessionId)?.terms || []); }}><option value="">Select session...</option>{sessions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+          <div className="form-group"><label className="form-label">Term</label><select className="form-select" value={formData.term_id} onChange={(event) => setFormData({ ...formData, term_id: event.target.value })}><option value="">Select term...</option>{terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+          <Button onClick={handleBulkPublish} loading={submitting}>Publish Class Results</Button>
         </div>
       </Modal>
       <Modal

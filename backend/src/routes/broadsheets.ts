@@ -3,8 +3,8 @@ import { supabaseAdmin } from '../config/supabase';
 import { authenticate, authorizeAdmin, authorizeTeacher } from '../middleware/auth';
 import { validate } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
-import { submitBroadsheetSchema, submitClassBroadsheetSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
-import { submitBroadsheet, submitClassBroadsheet, returnBroadsheet, approveBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
+import { submitBroadsheetSchema, submitClassBroadsheetSchema, classBroadsheetActionSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
+import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, returnBroadsheet, approveBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
 import { getTeacherRecordForUser } from '../services/accessService';
 import { getTeacherAssignments } from '../services/teacherService';
 
@@ -161,6 +161,16 @@ router.post('/submit-class', authenticate, authorizeTeacher, validate(submitClas
     const data = await submitClassBroadsheet(req.body, teacher.id, req.authUserId!);
     res.json({ success: true, data });
   } catch (error) { next(error); }
+});
+
+router.post('/approve-class', authenticate, authorizeAdmin, validate(classBroadsheetActionSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, data: await approveClassBroadsheet(req.body, req.authUserId!) }); }
+  catch (error) { next(error); }
+});
+
+router.post('/return-class', authenticate, authorizeAdmin, validate(classBroadsheetActionSchema.extend({ return_reason: returnBroadsheetSchema.shape.return_reason })), async (req: Request, res: Response, next: NextFunction) => {
+  try { const { class_id, session_id, term_id, return_reason } = req.body; res.json({ success: true, data: await returnClassBroadsheet({ class_id, session_id, term_id }, return_reason, req.authUserId!) }); }
+  catch (error) { next(error); }
 });
 
 /**

@@ -621,6 +621,35 @@ export async function publishResult(resultId: string, publishedBy: string) {
   return updated;
 }
 
+export async function publishBulkClassResults(input: GenerateBulkResultInput, publishedBy: string) {
+  const [{ data: enrollments, error: enrollmentError }, { data: results, error: resultsError }] = await Promise.all([
+    supabaseAdmin.from('enrollments').select('student_id').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
+    supabaseAdmin.from('results').select('id, student_id, class_id, session_id, status, term_average').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).neq('status', 'archived'),
+  ]);
+  if (enrollmentError || resultsError) throw new AppError('Unable to load the complete class results for publishing', 500);
+  const enrolledStudentIds = (enrollments || []).map((row: any) => row.student_id);
+  if (!enrolledStudentIds.length) throw new NotFoundError('No enrolled students were found for this class and session');
+  const resultsByStudent = new Map((results || []).map((result: any) => [result.student_id, result]));
+  const missing = enrolledStudentIds.filter((studentId: string) => resultsByStudent.get(studentId)?.status !== 'reviewed');
+  if (missing.length) throw new ConflictError(`Cannot publish the class: ${missing.length} enrolled student result(s) are missing or not reviewed`);
+
+  for (const studentId of enrolledStudentIds) await assertGeneratedResultComplete(resultsByStudent.get(studentId));
+
+  const summary = { total_students: enrolledStudentIds.length, published: 0, failed: 0, details: [] as Array<{ result_id: string; student_id: string; status: 'published' | 'failed'; reason?: string }> };
+  for (const studentId of enrolledStudentIds) {
+    const result = resultsByStudent.get(studentId) as any;
+    try {
+      await publishResult(result.id, publishedBy);
+      summary.published++;
+      summary.details.push({ result_id: result.id, student_id: studentId, status: 'published' });
+    } catch (error: any) {
+      summary.failed++;
+      summary.details.push({ result_id: result.id, student_id: studentId, status: 'failed', reason: error.message || 'Publishing failed' });
+    }
+  }
+  return summary;
+}
+
 async function assertGeneratedResultComplete(result: any) {
   if (typeof result.term_average !== 'number' || !Number.isFinite(result.term_average)) {
     throw new ValidationError('Result cannot be reviewed or published without a valid term average');
@@ -660,7 +689,12 @@ export async function getResultById(resultId: string) {
     throw new NotFoundError('Result not found');
   }
 
-  return enrichResultForReportCard(result);
+  const { data: resultSubjects, error: subjectsError } = await supabaseAdmin
+    .from('result_subjects')
+    .select('*, subject:subjects(*)')
+    .eq('result_id', result.id);
+  if (subjectsError) throw new AppError('Failed to load result subject details', 500);
+  return enrichResultForReportCard({ ...result, scores: resultSubjects || [] });
 }
 
 async function getReportCardContext(classId: string, sessionId: string, termId: string) {
@@ -707,9 +741,15 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
     getReportCardContext(input.class_id, input.session_id, input.term_id),
     getGradingRules(),
   ]);
+  const resultIds = (resultsResponse.data || []).map((result: any) => result.id);
+  const resultSubjectsResponse = resultIds.length
+    ? await supabaseAdmin.from('result_subjects').select('*, subject:subjects(*)').in('result_id', resultIds)
+    : { data: [], error: null };
   if (!classResponse.data || !sessionResponse.data || !termResponse.data) throw new NotFoundError('Class, session, or term not found');
-  if (enrollmentResponse.error || subjectResponse.error || scoresResponse.error || resultsResponse.error || assessmentsResponse.error || attendanceResponse.error) throw new AppError('Failed to prepare class report cards', 500);
+  if (enrollmentResponse.error || subjectResponse.error || scoresResponse.error || resultsResponse.error || resultSubjectsResponse.error || assessmentsResponse.error || attendanceResponse.error) throw new AppError('Failed to prepare class report cards', 500);
   const resultsByStudent = new Map((resultsResponse.data || []).map((item: any) => [item.student_id, item]));
+  const resultSubjectsByResult = new Map<string, any[]>();
+  for (const item of resultSubjectsResponse.data || []) resultSubjectsByResult.set(item.result_id, [...(resultSubjectsByResult.get(item.result_id) || []), item]);
   const scoresByStudent = new Map<string, any[]>();
   for (const savedScore of scoresResponse.data || []) scoresByStudent.set(savedScore.student_id, [...(scoresByStudent.get(savedScore.student_id) || []), savedScore]);
   const assessmentsByStudent = new Map((assessmentsResponse.data || []).map((item: any) => [item.student_id, item]));
@@ -725,7 +765,7 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
   const cards = (enrollmentResponse.data || []).map((enrollment: any) => {
     const student = enrollment.student;
     const persisted = resultsByStudent.get(student.id);
-    if (persisted) return { ...persisted, report_card: { ...reportCard, fee: overrides.get(student.id) || feeResponse.data || null } };
+    if (persisted) return { ...persisted, student: persisted.student || student, scores: resultSubjectsByResult.get(persisted.id) || persisted.scores || [], personal_assessment: persisted.personal_assessment || assessmentsByStudent.get(student.id) || null, report_card: { ...reportCard, fee: overrides.get(student.id) || feeResponse.data || null } };
     const scoreBySubject = new Map((scoresByStudent.get(student.id) || []).map((item: any) => [item.subject_id, item]));
     const previewScores = subjects.map((subject: any) => {
       const saved = scoreBySubject.get(subject.id);

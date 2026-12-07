@@ -305,6 +305,31 @@ export async function approveBroadsheet(
   return updated;
 }
 
+export async function approveClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, approvedBy: string) {
+  const { data: assigned, error: assignedError } = await supabaseAdmin.from('class_subject_assignments').select('subject_id')
+    .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
+  if (assignedError) throw new AppError('Failed to load class subjects for approval', 500);
+  if (!assigned?.length) throw new ValidationError('No active subjects are assigned to this class');
+  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, subject_id, status')
+    .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id);
+  if (error) throw new AppError('Failed to load the complete class submission', 500);
+  const bySubject = new Map((sheets || []).map((sheet: any) => [sheet.subject_id, sheet]));
+  const missing = assigned.filter((item: any) => !bySubject.has(item.subject_id));
+  const notSubmitted = assigned.filter((item: any) => bySubject.get(item.subject_id)?.status !== 'submitted');
+  if (missing.length || notSubmitted.length) throw new ConflictError('Every subject in the complete class broadsheet must be submitted before approval');
+  for (const item of assigned) await approveBroadsheet(bySubject.get(item.subject_id).id, approvedBy);
+  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, approved_subjects: assigned.length };
+}
+
+export async function returnClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, returnReason: string, returnedBy: string) {
+  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, status')
+    .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id);
+  if (error) throw new AppError('Failed to load the complete class submission', 500);
+  if (!sheets?.length || sheets.some((sheet: any) => sheet.status !== 'submitted')) throw new ConflictError('All broadsheets must be submitted before returning the complete class results');
+  for (const sheet of sheets) await returnBroadsheet(sheet.id, returnReason, returnedBy);
+  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, returned_subjects: sheets.length };
+}
+
 export async function getBroadsheets(filters?: {
   class_id?: string;
   subject_id?: string;

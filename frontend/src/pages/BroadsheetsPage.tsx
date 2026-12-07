@@ -19,6 +19,7 @@ export default function BroadsheetsPage() {
   const [loading, setLoading] = useState(true);
   const [broadsheetLoadError, setBroadsheetLoadError] = useState('');
   const [showReturnModal, setShowReturnModal] = useState(false);
+  const [returnWholeClass, setReturnWholeClass] = useState(false);
   const [selectedBroadsheet, setSelectedBroadsheet] = useState<BroadsheetSubmission | null>(null);
   const [returnReason, setReturnReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -28,6 +29,18 @@ export default function BroadsheetsPage() {
   const [teacherClasses, setTeacherClasses] = useState<Array<{ id: string; name: string }>>([]);
   const [selectedTeacherClassId, setSelectedTeacherClassId] = useState('');
   const [teacherAcademicContext, setTeacherAcademicContext] = useState<{ sessionId: string; termId: string } | null>(null);
+
+  const classReviewRows = Array.from(broadsheets.reduce((groups, sheet) => {
+    const key = `${sheet.class_id}:${sheet.session_id}:${sheet.term_id}`;
+    const group = groups.get(key) || { id: key, class_id: sheet.class_id, session_id: sheet.session_id, term_id: sheet.term_id, class_name: sheet.class?.name || '—', session_name: (sheet as any).session?.name || '—', term_name: (sheet as any).term?.name || '—', sheets: [] as BroadsheetSubmission[] };
+    group.sheets.push(sheet);
+    groups.set(key, group);
+    return groups;
+  }, new Map<string, { id: string; class_id: string; session_id: string; term_id: string; class_name: string; session_name: string; term_name: string; sheets: BroadsheetSubmission[] }>()).values()).map((group) => ({
+    ...group,
+    representative: group.sheets[0],
+    status: group.sheets.every((sheet) => sheet.status === 'approved') ? 'approved' : group.sheets.some((sheet) => sheet.status === 'returned') ? 'returned' : group.sheets.every((sheet) => sheet.status === 'submitted') ? 'submitted' : 'draft',
+  }));
 
   const role = activeRole || user?.role;
   const isTeacher = role === 'teacher';
@@ -144,6 +157,16 @@ export default function BroadsheetsPage() {
     }
   };
 
+  const handleApproveClass = async (row: typeof classReviewRows[number]) => {
+    setSubmitting(true);
+    const result = await call('/broadsheets/approve-class', { method: 'POST', body: { class_id: row.class_id, session_id: row.session_id, term_id: row.term_id } });
+    if (result.success) {
+      showToast('success', 'Complete class broadsheet approved');
+      await fetchBroadsheets();
+    } else showToast('error', result.error || 'Failed to approve the complete class broadsheet');
+    setSubmitting(false);
+  };
+
   const handleReturnBroadsheet = async () => {
     if (!selectedBroadsheet || !returnReason.trim()) {
       showToast('error', 'Please provide a reason for returning');
@@ -151,14 +174,14 @@ export default function BroadsheetsPage() {
     }
 
     setSubmitting(true);
-    const result = await call(`/broadsheets/${selectedBroadsheet.id}/return`, {
-      method: 'POST',
-      body: { return_reason: returnReason },
-    });
+    const result = returnWholeClass
+      ? await call('/broadsheets/return-class', { method: 'POST', body: { class_id: selectedBroadsheet.class_id, session_id: selectedBroadsheet.session_id, term_id: selectedBroadsheet.term_id, return_reason: returnReason } })
+      : await call(`/broadsheets/${selectedBroadsheet.id}/return`, { method: 'POST', body: { return_reason: returnReason } });
 
     if (result.success) {
       showToast('success', 'Broadsheet returned to teacher');
       setShowReturnModal(false);
+      setReturnWholeClass(false);
       setReturnReason('');
       fetchBroadsheets();
     } else {
@@ -258,6 +281,14 @@ export default function BroadsheetsPage() {
     },
   ];
 
+  const classReviewColumns = [
+    { key: 'class_name', header: 'Class', render: (row: typeof classReviewRows[number]) => row.class_name },
+    { key: 'session_name', header: 'Academic Session', render: (row: typeof classReviewRows[number]) => row.session_name },
+    { key: 'term_name', header: 'Term', render: (row: typeof classReviewRows[number]) => row.term_name },
+    { key: 'status', header: 'Complete Broadsheet Status', render: (row: typeof classReviewRows[number]) => <StatusBadge status={row.status} /> },
+    { key: 'actions', header: 'Actions', render: (row: typeof classReviewRows[number]) => <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => previewFullClassBroadsheet(row.representative)}>Full Class Preview</Button><Button variant="outline" size="sm" onClick={() => printBroadsheet(row.representative)}>Print</Button>{row.status === 'submitted' && <><Button variant="success" size="sm" loading={submitting} onClick={() => handleApproveClass(row)}>Approve Complete Broadsheet</Button><Button variant="secondary" size="sm" onClick={() => { setSelectedBroadsheet(row.representative); setReturnWholeClass(true); setShowReturnModal(true); }}>Return to Class Teacher</Button></>}{row.status === 'approved' && <span className="text-xs text-gray-500">All subjects approved</span>}</div> },
+  ];
+
 
   return (
     <div>
@@ -276,18 +307,15 @@ export default function BroadsheetsPage() {
       {isTeacher && teacherBroadsheetHtml && <Card title="Broadsheet Submitted for Review" className="mt-6" padding="none" hover={false}><iframe title="Submitted complete class broadsheet" className="h-[820px] w-full border-0 bg-white" srcDoc={teacherBroadsheetHtml} /></Card>}
       {!isTeacher && <Card className="mt-6">
         {broadsheetLoadError && <div className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{broadsheetLoadError}</div>}
-        <Table
-          columns={columns}
-          data={broadsheets}
-          loading={loading}
-          emptyMessage="No broadsheets found"
-        />
+        {isAdmin
+          ? <Table columns={classReviewColumns} data={classReviewRows} loading={loading} emptyMessage="No submitted class broadsheets found" />
+          : <Table columns={columns} data={broadsheets} loading={loading} emptyMessage="No broadsheets found" />}
       </Card>}
 
       <Modal
         open={showReturnModal}
         onClose={() => setShowReturnModal(false)}
-        title="Return Broadsheet"
+        title={returnWholeClass ? 'Return Complete Class Broadsheet' : 'Return Broadsheet'}
         size="sm"
       >
         <div className="grid gap-4">
@@ -303,7 +331,7 @@ export default function BroadsheetsPage() {
             <p className="form-hint">This reason will be visible to the teacher.</p>
           </div>
           <Button variant="danger" onClick={handleReturnBroadsheet} loading={submitting}>
-            Return Broadsheet
+            {returnWholeClass ? 'Return Complete Broadsheet' : 'Return Broadsheet'}
           </Button>
         </div>
       </Modal>
