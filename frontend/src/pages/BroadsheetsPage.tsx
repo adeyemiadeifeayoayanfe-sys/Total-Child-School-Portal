@@ -111,7 +111,14 @@ export default function BroadsheetsPage() {
   const submitWholeClassBroadsheet = async () => {
     if (!selectedTeacherClassId || !teacherAcademicContext) return;
     setSubmitting(true);
-    const result = await call('/broadsheets/submit-class', { method: 'POST', body: { class_id: selectedTeacherClassId, ...teacherAcademicContext } });
+    const result = await call('/broadsheets/submit-class', {
+      method: 'POST',
+      body: {
+        class_id: selectedTeacherClassId,
+        session_id: teacherAcademicContext.sessionId,
+        term_id: teacherAcademicContext.termId,
+      },
+    });
     if (result.success) {
       showToast('success', 'Complete class broadsheet submitted to Admin');
       await Promise.all([fetchBroadsheets(), loadTeacherBroadsheet()]);

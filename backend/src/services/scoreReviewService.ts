@@ -63,12 +63,20 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
   const assignmentList = assignments || [];
   const classIds = [...new Set(assignmentList.map((item: any) => item.class_id))];
   const subjectIds = [...new Set(assignmentList.map((item: any) => item.subject_id))];
-  const [{ data: enrollments }, { data: scores }, { data: submissions }, { data: teacherAssignments }] = await Promise.all([
-    classIds.length ? supabaseAdmin.from('enrollments').select('class_id, student_id').eq('session_id', sessionId).is('unenrolled_at', null).in('class_id', classIds) : Promise.resolve({ data: [] }),
-    subjectIds.length ? supabaseAdmin.from('scores').select('class_id, subject_id, student_id, test1, test2, test3, examination').eq('session_id', sessionId).eq('term_id', filters.term_id).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
+  const [enrollmentResult, scoreResult, submissionResult, assignmentResult] = await Promise.all([
+    classIds.length ? supabaseAdmin.from('enrollments').select('class_id, student_id').eq('session_id', sessionId).is('unenrolled_at', null).in('class_id', classIds) : Promise.resolve({ data: [], error: null }),
+    subjectIds.length ? supabaseAdmin.from('scores').select('class_id, subject_id, student_id, test1, test2, test3, examination').eq('session_id', sessionId).eq('term_id', filters.term_id).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [], error: null }),
     supabaseAdmin.from('broadsheet_submissions').select('id, class_id, subject_id, teacher_id, status, submitted_at').eq('session_id', sessionId).eq('term_id', filters.term_id),
-    subjectIds.length ? supabaseAdmin.from('teacher_subject_assignments').select('teacher_id, class_id, subject_id').eq('session_id', sessionId).is('unassigned_at', null).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [] }),
+    subjectIds.length ? supabaseAdmin.from('teacher_subject_assignments').select('teacher_id, class_id, subject_id').eq('session_id', sessionId).is('unassigned_at', null).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [], error: null }),
   ]);
+
+  if (enrollmentResult.error || scoreResult.error || submissionResult.error || assignmentResult.error) {
+    throw new AppError('Failed to load General Review progress data', 500);
+  }
+  const enrollments = enrollmentResult.data;
+  const scores = scoreResult.data;
+  const submissions = submissionResult.data;
+  const teacherAssignments = assignmentResult.data;
 
   const subjectTeacherRows = teacherAssignments || [];
   const [classTeachers, subjectTeacherIdentities] = await Promise.all([

@@ -15,7 +15,8 @@ interface SubmitBroadsheetInput {
 export async function submitBroadsheet(
   input: SubmitBroadsheetInput,
   teacherId: string,
-  teacherUserId: string
+  teacherUserId: string,
+  options: { allowIncomplete?: boolean; classTeacherSubmission?: boolean } = {},
 ) {
   const teacher = await getTeacherRecordForUser(teacherUserId);
   await ensureTeacherAssignedToSubject(teacher.id, input.subject_id, input.class_id, input.session_id);
@@ -58,7 +59,7 @@ export async function submitBroadsheet(
   const completedStudentIds = new Set((scoreRows || []).filter((row: any) => calculateSubjectTotal(row) !== null).map((row) => row.student_id));
   const missingStudentIds = studentIds.filter((studentId) => !completedStudentIds.has(studentId));
 
-  if (missingStudentIds.length > 0) {
+  if (missingStudentIds.length > 0 && !options.allowIncomplete) {
     throw new ValidationError('All four assessment components must be saved for every enrolled student before submission');
   }
 
@@ -76,7 +77,7 @@ export async function submitBroadsheet(
       throw new ConflictError('This broadsheet has already been approved');
     }
 
-    if (existing.teacher_id !== teacherId) {
+    if (existing.teacher_id !== teacherId && !options.classTeacherSubmission) {
       throw new ForbiddenError('You cannot modify another teacher\'s broadsheet');
     }
 
@@ -162,12 +163,17 @@ export async function submitClassBroadsheet(input: { class_id: string; session_i
     .eq('is_class_teacher', true).is('unassigned_at', null).maybeSingle();
   if (classTeacherError || !classTeacher) throw new ForbiddenError('Only the assigned Class Teacher can submit the complete class broadsheet');
 
+  const { data: term, error: termError } = await supabaseAdmin.from('terms')
+    .select('assessment_stage, session_id').eq('id', input.term_id).eq('session_id', input.session_id).maybeSingle();
+  if (termError) throw new AppError('Unable to verify the assessment stage', 500);
+  if (!term || term.assessment_stage !== 'examination') throw new ConflictError('The complete class broadsheet can only be submitted during the Exams stage');
+
   const { data: subjects, error: subjectsError } = await supabaseAdmin.from('class_subject_assignments')
     .select('subject_id').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
   if (subjectsError || !subjects?.length) throw new ValidationError('No active subjects are assigned to this class');
 
   for (const assignment of subjects) {
-    await submitBroadsheet({ ...input, subject_id: assignment.subject_id }, teacherId, teacherUserId);
+    await submitBroadsheet({ ...input, subject_id: assignment.subject_id }, teacherId, teacherUserId, { allowIncomplete: true, classTeacherSubmission: true });
   }
   return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, subjects_submitted: subjects.length };
 }

@@ -12,7 +12,7 @@ export async function getTeacherIdentities(teacherIds: string[]): Promise<Map<st
   if (teacherError) throw new AppError('Failed to resolve teacher records', 500);
   const userIds = (teachers || []).map((teacher: any) => teacher.user_id);
   const { data: profiles, error: profileError } = userIds.length
-    ? await supabaseAdmin.from('profiles').select('user_id, first_name, middle_name, last_name').in('user_id', userIds)
+    ? await supabaseAdmin.from('profiles').select('user_id, first_name, last_name').in('user_id', userIds)
     : { data: [], error: null };
   if (profileError) throw new AppError('Failed to resolve teacher profiles', 500);
   const profileByUserId = new Map((profiles || []).map((profile: any) => [profile.user_id, profile]));
