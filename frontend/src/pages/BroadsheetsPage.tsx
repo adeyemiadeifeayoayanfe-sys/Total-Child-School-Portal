@@ -17,6 +17,7 @@ export default function BroadsheetsPage() {
 
   const [broadsheets, setBroadsheets] = useState<BroadsheetSubmission[]>([]);
   const [loading, setLoading] = useState(true);
+  const [broadsheetLoadError, setBroadsheetLoadError] = useState('');
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [selectedBroadsheet, setSelectedBroadsheet] = useState<BroadsheetSubmission | null>(null);
   const [returnReason, setReturnReason] = useState('');
@@ -34,12 +35,16 @@ export default function BroadsheetsPage() {
 
   const fetchBroadsheets = useCallback(async () => {
     setLoading(true);
+    setBroadsheetLoadError('');
     const result = await call('/broadsheets');
     if (result.success && result.data) {
       setBroadsheets(result.data as BroadsheetSubmission[]);
+    } else {
+      setBroadsheetLoadError(result.error || 'Unable to load submitted broadsheets');
+      showToast('error', result.error || 'Unable to load submitted broadsheets');
     }
     setLoading(false);
-  }, [call]);
+  }, [call, showToast]);
 
   const loadTeacherBroadsheet = useCallback(async (classId = selectedTeacherClassId, context = teacherAcademicContext) => {
     if (!isTeacher || !classId || !context) return;
@@ -270,6 +275,7 @@ export default function BroadsheetsPage() {
       )}
       {isTeacher && teacherBroadsheetHtml && <Card title="Broadsheet Submitted for Review" className="mt-6" padding="none" hover={false}><iframe title="Submitted complete class broadsheet" className="h-[820px] w-full border-0 bg-white" srcDoc={teacherBroadsheetHtml} /></Card>}
       {!isTeacher && <Card className="mt-6">
+        {broadsheetLoadError && <div className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">{broadsheetLoadError}</div>}
         <Table
           columns={columns}
           data={broadsheets}

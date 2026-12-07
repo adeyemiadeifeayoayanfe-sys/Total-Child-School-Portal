@@ -4,6 +4,15 @@ import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
 import { ensureTeacherAssignedToClass, ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
 import { calculateSubjectTotal } from '../utils/resultCalculations';
+import { getTeacherIdentities } from './classTeacherService';
+
+async function attachTeacherProfiles<T extends { teacher_id?: string }>(rows: T[]) {
+  const identities = await getTeacherIdentities(rows.map((row) => row.teacher_id || ''));
+  return rows.map((row) => {
+    const identity = row.teacher_id ? identities.get(row.teacher_id) : null;
+    return { ...row, teacher: identity ? { ...identity, profile: identity.profile } : null };
+  });
+}
 
 interface SubmitBroadsheetInput {
   class_id: string;
@@ -311,11 +320,7 @@ export async function getBroadsheets(filters?: {
       class:classes(name),
       subject:subjects(name, code),
       session:academic_sessions(name),
-      term:terms(name),
-      teacher:teachers(
-        *,
-        profile:profiles(first_name, last_name)
-      )
+      term:terms(name)
     `);
 
   if (filters?.class_id) query = query.eq('class_id', filters.class_id);
@@ -331,7 +336,7 @@ export async function getBroadsheets(filters?: {
     throw new AppError('Failed to fetch broadsheets', 500);
   }
 
-  return data || [];
+  return attachTeacherProfiles(data || []);
 }
 
 export async function getBroadsheetById(broadsheetId: string, teacherId?: string) {
@@ -342,11 +347,7 @@ export async function getBroadsheetById(broadsheetId: string, teacherId?: string
       class:classes(*),
       subject:subjects(*),
       session:academic_sessions(*),
-      term:terms(*),
-      teacher:teachers(
-        *,
-        profile:profiles(first_name, last_name)
-      )
+      term:terms(*)
     `)
     .eq('id', broadsheetId);
 
@@ -360,7 +361,7 @@ export async function getBroadsheetById(broadsheetId: string, teacherId?: string
     throw new NotFoundError('Broadsheet not found');
   }
 
-  return broadsheet;
+  return (await attachTeacherProfiles([broadsheet]))[0];
 }
 
 export async function getPrintableBroadsheet(broadsheetId: string, teacherId?: string) {
