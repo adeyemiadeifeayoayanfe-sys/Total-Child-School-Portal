@@ -248,9 +248,17 @@ export default function ResultsPage() {
       showToast('error', 'Only published results can be printed');
       return;
     }
+
+    const detailResult = await call(`/results/${result.id}`);
+    if (!detailResult.success || !detailResult.data) {
+      showToast('error', 'Could not load the complete report card. Please try again.');
+      return;
+    }
+
     const rulesResult = await call('/settings/grading-rules');
     const gradeRules = rulesResult.success && Array.isArray(rulesResult.data) ? rulesResult.data : [];
-    if (!openPrintableDocument(reportCardsDocument([result], gradeRules), 900, 1200)) {
+
+    if (!openPrintableDocument(reportCardsDocument([detailResult.data], gradeRules), 900, 1200)) {
       showToast('error', 'Please allow pop-ups to print the report card');
     }
   };

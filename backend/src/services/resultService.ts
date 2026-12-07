@@ -689,12 +689,31 @@ export async function getResultById(resultId: string) {
     throw new NotFoundError('Result not found');
   }
 
-  const { data: resultSubjects, error: subjectsError } = await supabaseAdmin
-    .from('result_subjects')
-    .select('*, subject:subjects(*)')
-    .eq('result_id', result.id);
-  if (subjectsError) throw new AppError('Failed to load result subject details', 500);
-  return enrichResultForReportCard({ ...result, scores: resultSubjects || [] });
+  const [{ data: resultSubjects, error: subjectsError }, { data: assessment, error: assessmentError }] = await Promise.all([
+    supabaseAdmin.from('result_subjects').select('*, subject:subjects(*)').eq('result_id', result.id),
+    supabaseAdmin.from('personal_assessments').select('*').eq('student_id', result.student_id).eq('session_id', result.session_id).eq('term_id', result.term_id).maybeSingle(),
+  ]);
+  if (subjectsError || assessmentError) throw new AppError('Failed to load report-card subject or assessment details', 500);
+
+  let reportScores = resultSubjects || [];
+  if (reportScores.length === 0) {
+    const { data: broadsheetScores, error: broadsheetError } = await supabaseAdmin
+      .from('scores')
+      .select('*, subject:subjects(*)')
+      .eq('student_id', result.student_id)
+      .eq('class_id', result.class_id)
+      .eq('session_id', result.session_id)
+      .eq('term_id', result.term_id);
+
+    if (broadsheetError) throw new AppError('Failed to load original broadsheet scores for the report card', 500);
+    reportScores = broadsheetScores || [];
+  }
+
+  return enrichResultForReportCard({
+    ...result,
+    scores: reportScores,
+    personal_assessment: assessment || null,
+  });
 }
 
 async function getReportCardContext(classId: string, sessionId: string, termId: string) {
@@ -704,6 +723,7 @@ async function getReportCardContext(classId: string, sessionId: string, termId: 
     getClassTeacherResolution(classId, sessionId),
     supabaseAdmin.from('term_report_settings').select('school_open_days').eq('session_id', sessionId).eq('term_id', termId).maybeSingle(),
   ]);
+  if (termsResponse.error || termSettingsResponse.error) throw new AppError('Failed to load report-card term settings', 500);
   const terms = termsResponse.data || [];
   const termIndex = terms.findIndex((item: any) => item.id === termId);
   const nextTerm = termIndex >= 0 ? terms[termIndex + 1] : null;
@@ -722,6 +742,7 @@ async function enrichResultForReportCard(result: any) {
     supabaseAdmin.from('student_fee_overrides').select('amount, payment_deadline').eq('student_id', result.student_id).eq('class_id', result.class_id).eq('session_id', result.session_id).eq('term_id', result.term_id).maybeSingle(),
     supabaseAdmin.from('class_fee_schedules').select('amount, payment_deadline').eq('class_id', result.class_id).eq('session_id', result.session_id).eq('term_id', result.term_id).maybeSingle(),
   ]);
+  if (overrideResponse.error || feeResponse.error) throw new AppError('Failed to load report-card fee information', 500);
   return { ...result, report_card: { ...reportCard, fee: overrideResponse.data || feeResponse.data || null } };
 }
 
@@ -746,7 +767,7 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
     ? await supabaseAdmin.from('result_subjects').select('*, subject:subjects(*)').in('result_id', resultIds)
     : { data: [], error: null };
   if (!classResponse.data || !sessionResponse.data || !termResponse.data) throw new NotFoundError('Class, session, or term not found');
-  if (enrollmentResponse.error || subjectResponse.error || scoresResponse.error || resultsResponse.error || resultSubjectsResponse.error || assessmentsResponse.error || attendanceResponse.error) throw new AppError('Failed to prepare class report cards', 500);
+  if (enrollmentResponse.error || subjectResponse.error || scoresResponse.error || resultsResponse.error || resultSubjectsResponse.error || assessmentsResponse.error || attendanceResponse.error || overridesResponse.error || feeResponse.error) throw new AppError('Failed to prepare class report cards', 500);
   const resultsByStudent = new Map((resultsResponse.data || []).map((item: any) => [item.student_id, item]));
   const resultSubjectsByResult = new Map<string, any[]>();
   for (const item of resultSubjectsResponse.data || []) resultSubjectsByResult.set(item.result_id, [...(resultSubjectsByResult.get(item.result_id) || []), item]);
@@ -765,7 +786,43 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
   const cards = (enrollmentResponse.data || []).map((enrollment: any) => {
     const student = enrollment.student;
     const persisted = resultsByStudent.get(student.id);
-    if (persisted) return { ...persisted, student: persisted.student || student, scores: resultSubjectsByResult.get(persisted.id) || persisted.scores || [], personal_assessment: persisted.personal_assessment || assessmentsByStudent.get(student.id) || null, report_card: { ...reportCard, fee: overrides.get(student.id) || feeResponse.data || null } };
+    if (persisted) {
+      const persistedSubjects = resultSubjectsByResult.get(persisted.id) || [];
+      const fallbackScoreBySubject = new Map(
+        (scoresByStudent.get(student.id) || []).map((item: any) => [item.subject_id, item])
+      );
+      const fallbackScores = subjects.map((subject: any) => {
+        const saved: any = fallbackScoreBySubject.get(subject.id);
+        return saved
+          ? { ...saved, subject: saved.subject || subject }
+          : {
+              subject_id: subject.id,
+              subject,
+              test1: null,
+              test2: null,
+              test3: null,
+              examination: null,
+              total: null,
+              percentage: null,
+              grade: null,
+            };
+      });
+      const attendance = attendanceByStudent.get(student.id);
+
+      return {
+        ...persisted,
+        student: persisted.student || student,
+        scores: persistedSubjects.length > 0 ? persistedSubjects : fallbackScores,
+        personal_assessment: assessmentsByStudent.get(student.id) || persisted.personal_assessment || null,
+        attendance_days: attendance ? attendance.days : persisted.attendance_days,
+        attendance_present: attendance ? attendance.present : persisted.attendance_present,
+        report_card: {
+          ...reportCard,
+          fee: overrides.get(student.id) || feeResponse.data || null,
+        },
+      };
+    }
+
     const scoreBySubject = new Map((scoresByStudent.get(student.id) || []).map((item: any) => [item.subject_id, item]));
     const previewScores = subjects.map((subject: any) => {
       const saved = scoreBySubject.get(subject.id);

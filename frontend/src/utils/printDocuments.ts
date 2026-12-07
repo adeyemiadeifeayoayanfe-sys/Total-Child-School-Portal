@@ -68,7 +68,7 @@ export function reportCardDocument(
 
   const totalAttendance =
     assessment?.additional_assessments?.total_attendance ??
-    result.attendance_present;
+    (Number(result.attendance_days) > 0 ? result.attendance_present : null);
 
   const openingDays = Number(report.school_open_days);
 
