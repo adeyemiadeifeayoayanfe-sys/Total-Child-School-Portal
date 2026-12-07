@@ -1,15 +1,18 @@
 ﻿import React, { useEffect, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
+import type { LucideIcon } from 'lucide-react';
+import { Bell, BookOpen, CalendarCheck, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, CreditCard, FileBarChart, FileText, GraduationCap, History, LayoutDashboard, Megaphone, Receipt, School, Settings, Table, UserCog, UserRound, Users, UsersRound, Wallet, CircleUserRound } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApi } from '../../hooks/useApi';
 
 interface NavItem {
   to: string;
-  icon: string;
+  icon: LucideIcon;
   label: string;
 }
 
 interface NavGroup {
+  id: string;
   label: string;
   items: NavItem[];
 }
@@ -23,7 +26,9 @@ export default function Sidebar({
 }) {
   const { user, activeRole } = useAuth();
   const { call } = useApi();
+  const { pathname } = useLocation();
   const [assessmentStage, setAssessmentStage] = useState('');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   const role = activeRole || user?.role;
 
@@ -43,82 +48,62 @@ export default function Sidebar({
 
   if (role === 'super_admin' || role === 'admin') {
     navGroups.push({
-      label: 'Overview',
-      items: [{ to: '/dashboard', icon: 'DB', label: 'Dashboard' }],
+      id: 'overview', label: 'Overview',
+      items: [{ to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' }],
     });
 
     navGroups.push({
-      label: 'Management',
+      id: 'management', label: 'Management',
       items: [
-        { to: '/students', icon: 'ST', label: 'Students' },
-        { to: '/teachers', icon: 'TE', label: 'Teachers' },
-        { to: '/parents', icon: 'PA', label: 'Parents' },
-        { to: '/classes', icon: 'CL', label: 'Classes' },
-        { to: '/subjects', icon: 'SU', label: 'Subjects' },
+        { to: '/students', icon: GraduationCap, label: 'Students' }, { to: '/teachers', icon: Users, label: 'Teachers' }, { to: '/parents', icon: UserRound, label: 'Parents' }, { to: '/classes', icon: School, label: 'Classes' }, { to: '/subjects', icon: BookOpen, label: 'Subjects' },
       ],
     });
 
     navGroups.push({
-      label: 'Academics',
+      id: 'academics', label: 'Academics',
       items: [
-        { to: '/sessions', icon: 'SE', label: 'Sessions' },
-        { to: '/attendance', icon: 'AT', label: 'Attendance' },
-        { to: '/broadsheets', icon: 'BR', label: 'Broadsheets' },
-        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: 'RC', label: 'Result Completion' }] : []),
-        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: 'RC', label: 'Result Compilation' }] : []),
-        { to: '/score-review', icon: 'GR', label: 'General Review' },
-        { to: '/printable-prototypes', icon: 'PP', label: 'Printable Prototypes' },
-        { to: '/results', icon: 'RE', label: 'Results' },
+        { to: '/sessions', icon: CalendarDays, label: 'Sessions' }, { to: '/attendance', icon: CalendarCheck, label: 'Attendance' }, { to: '/broadsheets', icon: Table, label: 'Broadsheets' },
+        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: ClipboardCheck, label: 'Result Completion' }] : []),
+        { to: '/score-review', icon: ClipboardList, label: 'General Review' }, { to: '/printable-prototypes', icon: FileText, label: 'Printable Prototypes' }, { to: '/results', icon: FileBarChart, label: 'Results' },
 
       ],
     });
 
     navGroups.push({
-      label: 'Finance',
+      id: 'finance', label: 'Finance',
       items: [
-        { to: '/payments', icon: 'PY', label: 'Payments' },
-        { to: '/cashbook', icon: 'CA', label: 'Cashbook' },
-        { to: '/receipts', icon: 'RC', label: 'Receipts' },
+        { to: '/payments', icon: CreditCard, label: 'Payments' }, { to: '/cashbook', icon: Wallet, label: 'Cashbook' }, { to: '/receipts', icon: Receipt, label: 'Receipts' },
       ],
     });
   }
 
   if (role === 'teacher') {
     navGroups.push({
-      label: 'Overview',
-      items: [{ to: '/dashboard', icon: 'DB', label: 'Dashboard' }],
+      id: 'overview', label: 'Overview', items: [{ to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' }],
     });
 
     navGroups.push({
-      label: 'Teaching',
+      id: 'teaching', label: 'Teaching',
       items: [
-        { to: '/attendance', icon: 'AT', label: 'Attendance' },
-        { to: '/scores', icon: 'SC', label: 'Score Entry' },
-        { to: '/broadsheets', icon: 'BR', label: 'Broadsheets' },
-        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: 'RC', label: 'Result Completion' }] : []),
+        { to: '/attendance', icon: CalendarCheck, label: 'Attendance' }, { to: '/scores', icon: ClipboardList, label: 'Score Entry' }, { to: '/broadsheets', icon: Table, label: 'Broadsheets' },
+        ...(assessmentStage === 'examination' ? [{ to: '/result-completion', icon: ClipboardCheck, label: 'Result Completion' }] : []),
       ],
     });
 
     navGroups.push({
-      label: 'Other Assignments',
-      items: [
-        { to: '/scores', icon: 'OA', label: 'Assigned Subjects' },
-      ],
+      id: 'other-assignments', label: 'Other Assignments', items: [{ to: '/scores', icon: BookOpen, label: 'Assigned Subjects' }],
     });
   }
 
   if (role === 'parent') {
     navGroups.push({
-      label: 'Overview',
-      items: [{ to: '/dashboard', icon: 'DB', label: 'Dashboard' }],
+      id: 'overview', label: 'Overview', items: [{ to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' }],
     });
 
     navGroups.push({
-      label: 'My Children',
+      id: 'my-children', label: 'My Children',
       items: [
-        { to: '/children', icon: 'CH', label: 'Children' },
-        { to: '/results', icon: 'RE', label: 'Results' },
-        { to: '/payments', icon: 'PY', label: 'Payments' },
+        { to: '/children', icon: UsersRound, label: 'Children' }, { to: '/results', icon: FileBarChart, label: 'Results' }, { to: '/payments', icon: CreditCard, label: 'Payments' },
       ],
     });
   }
@@ -130,23 +115,17 @@ export default function Sidebar({
     role === 'parent'
   ) {
     navGroups.push({
-      label: 'Communication',
-      items: [
-        { to: '/notifications', icon: 'NT', label: 'Notifications' },
-        { to: '/announcements', icon: 'AN', label: 'Announcements' },
-      ],
+      id: 'communication', label: 'Communication', items: [{ to: '/notifications', icon: Bell, label: 'Notifications' }, { to: '/announcements', icon: Megaphone, label: 'Announcements' }],
     });
   }  if (role === 'super_admin') {
     navGroups.push({
-      label: 'System',
-      items: [
-        { to: '/settings', icon: 'SE', label: 'Settings' },
-        { to: '/settings/report', icon: 'RS', label: 'Report Settings' },
-        { to: '/audit-logs', icon: 'AU', label: 'Audit Logs' },
-        { to: '/users', icon: 'US', label: 'Users' },
-      ],
+      id: 'system', label: 'System', items: [{ to: '/audit-logs', icon: History, label: 'Audit Logs' }, { to: '/users', icon: UserCog, label: 'Users' }],
     });
+    navGroups.push({ id: 'settings', label: 'Settings', items: [{ to: '/settings', icon: Settings, label: 'General Settings' }, { to: '/settings/report', icon: ClipboardList, label: 'Result Settings' }] });
   }
+
+  const activeGroup = navGroups.find((group) => group.items.some((item) => pathname === item.to || pathname.startsWith(`${item.to}/`)));
+  useEffect(() => { if (activeGroup) setExpandedGroups((state) => ({ ...state, [activeGroup.id]: true })); }, [activeGroup?.id, pathname]);
 
   return (
     <>
@@ -183,15 +162,20 @@ export default function Sidebar({
         </div>
 
         <nav className="sidebar-nav">
-          {navGroups.map((group, index) => (
+          {navGroups.map((group) => {
+            const expanded = expandedGroups[group.id] || activeGroup?.id === group.id;
+            const groupItemsId = `sidebar-group-${group.id}`;
+            return (
             <div
-              key={index}
+              key={group.id}
               className="sidebar-nav-group"
             >
-              <div className="sidebar-nav-label">
+              <button type="button" className="sidebar-nav-label" aria-expanded={Boolean(expanded)} aria-controls={groupItemsId} aria-label={`${group.label} navigation section`} onClick={() => { if (activeGroup?.id !== group.id) setExpandedGroups((state) => ({ ...state, [group.id]: !state[group.id] })); }}>
                 {group.label}
-              </div>
-
+                <ChevronDown size={16} aria-hidden="true" className={`sidebar-chevron ${expanded ? 'expanded' : ''}`} />
+              </button>
+              <div id={groupItemsId} className={`sidebar-nav-items ${expanded ? 'expanded' : ''}`} aria-hidden={!expanded}>
+                <div className="sidebar-nav-items-inner">
               {group.items.map((item) => (
                 <NavLink
                   key={item.to}
@@ -205,14 +189,17 @@ export default function Sidebar({
                     className="sidebar-link-icon"
                     aria-hidden="true"
                   >
-                    {item.icon}
+                    <item.icon size={20} strokeWidth={1.8} aria-hidden="true" />
                   </span>
 
                   {item.label}
                 </NavLink>
               ))}
+                </div>
+              </div>
             </div>
-          ))}
+            );
+          })}
         </nav>
 
         <div className="sidebar-footer">
@@ -225,7 +212,7 @@ export default function Sidebar({
               className="sidebar-link-icon"
               aria-hidden="true"
             >
-              PF
+              <CircleUserRound size={20} strokeWidth={1.8} aria-hidden="true" />
             </span>
 
             My Profile

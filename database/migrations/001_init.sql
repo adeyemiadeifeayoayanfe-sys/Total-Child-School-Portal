@@ -65,7 +65,7 @@ END $$;
 
 -- Gender
 DO $$ BEGIN
-    CREATE TYPE gender AS ENUM ('male', 'female', 'other');
+    CREATE TYPE gender AS ENUM ('male', 'female');
 EXCEPTION
     WHEN duplicate_object THEN null;
 END $$;

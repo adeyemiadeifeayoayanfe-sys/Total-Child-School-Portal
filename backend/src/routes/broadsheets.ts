@@ -39,8 +39,9 @@ router.get('/', authenticate, async (req: Request, res: Response, next: NextFunc
     if (teacherId) {
       const { data: currentTerm } = await supabaseAdmin
         .from('terms')
-        .select('id, session_id')
+        .select('id, session_id, academic_sessions!inner(is_current)')
         .eq('is_current', true)
+        .eq('academic_sessions.is_current', true)
         .maybeSingle();
       if (!currentTerm) {
         res.json({ success: true, data: broadsheets });
