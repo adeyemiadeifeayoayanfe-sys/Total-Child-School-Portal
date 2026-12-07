@@ -670,32 +670,43 @@ async function assertGeneratedResultComplete(result: any) {
 export async function getResultById(resultId: string) {
   const { data: result, error } = await supabaseAdmin
     .from('results')
-    .select(`
-      *,
-      student:students(*),
-      class:classes(*),
-      session:academic_sessions(*),
-      term:terms(*),
-      scores:result_subjects(
-        *,
-        subject:subjects(*)
-      ),
-      personal_assessment:personal_assessments(*)
-    `)
+    .select('*')
     .eq('id', resultId)
-    .single();
+    .maybeSingle();
 
-  if (error || !result) {
+  if (error) {
+    console.error('[results] Detail lookup failed', { resultId, code: error.code, message: error.message });
+    throw new AppError('Failed to retrieve result details', 500);
+  }
+  if (!result) {
     throw new NotFoundError('Result not found');
   }
 
-  const [{ data: resultSubjects, error: subjectsError }, { data: assessment, error: assessmentError }] = await Promise.all([
+  const [studentResponse, classResponse, sessionResponse, termResponse, resultSubjectsResponse, assessmentResponse] = await Promise.all([
+    supabaseAdmin.from('students').select('*').eq('id', result.student_id).maybeSingle(),
+    supabaseAdmin.from('classes').select('*').eq('id', result.class_id).maybeSingle(),
+    supabaseAdmin.from('academic_sessions').select('*').eq('id', result.session_id).maybeSingle(),
+    supabaseAdmin.from('terms').select('*').eq('id', result.term_id).maybeSingle(),
     supabaseAdmin.from('result_subjects').select('*, subject:subjects(*)').eq('result_id', result.id),
     supabaseAdmin.from('personal_assessments').select('*').eq('student_id', result.student_id).eq('session_id', result.session_id).eq('term_id', result.term_id).maybeSingle(),
   ]);
-  if (subjectsError || assessmentError) throw new AppError('Failed to load report-card subject or assessment details', 500);
+  const relatedError = studentResponse.error || classResponse.error || sessionResponse.error || termResponse.error || resultSubjectsResponse.error || assessmentResponse.error;
+  if (relatedError) {
+    console.error('[results] Related report-card data lookup failed', { resultId, code: relatedError.code, message: relatedError.message });
+    throw new AppError('Failed to load report-card details', 500);
+  }
+  if (!studentResponse.data || !classResponse.data || !sessionResponse.data || !termResponse.data) {
+    console.error('[results] Result is missing a required related record', {
+      resultId,
+      studentFound: Boolean(studentResponse.data),
+      classFound: Boolean(classResponse.data),
+      sessionFound: Boolean(sessionResponse.data),
+      termFound: Boolean(termResponse.data),
+    });
+    throw new AppError('Result is missing required student or academic information', 500);
+  }
 
-  let reportScores = resultSubjects || [];
+  let reportScores = (resultSubjectsResponse.data || []).map((score: any) => ({ ...score, subject: score.subject || null }));
   if (reportScores.length === 0) {
     const { data: broadsheetScores, error: broadsheetError } = await supabaseAdmin
       .from('scores')
@@ -711,8 +722,12 @@ export async function getResultById(resultId: string) {
 
   return enrichResultForReportCard({
     ...result,
+    student: studentResponse.data,
+    class: classResponse.data,
+    session: sessionResponse.data,
+    term: termResponse.data,
     scores: reportScores,
-    personal_assessment: assessment || null,
+    personal_assessment: assessmentResponse.data || null,
   });
 }
 
