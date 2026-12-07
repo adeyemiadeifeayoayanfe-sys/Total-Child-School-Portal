@@ -3,8 +3,8 @@ import { supabaseAdmin } from '../config/supabase';
 import { authenticate, authorizeAdmin, authorizeTeacher } from '../middleware/auth';
 import { validate } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
-import { submitBroadsheetSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
-import { submitBroadsheet, returnBroadsheet, approveBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
+import { submitBroadsheetSchema, submitClassBroadsheetSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
+import { submitBroadsheet, submitClassBroadsheet, returnBroadsheet, approveBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
 import { getTeacherRecordForUser } from '../services/accessService';
 import { getTeacherAssignments } from '../services/teacherService';
 
@@ -153,6 +153,14 @@ router.post('/submit', authenticate, authorizeTeacher, validate(submitBroadsheet
   } catch (error) {
     next(error);
   }
+});
+
+router.post('/submit-class', authenticate, authorizeTeacher, validate(submitClassBroadsheetSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const teacher = await getTeacherRecordForUser(req.authUserId!);
+    const data = await submitClassBroadsheet(req.body, teacher.id, req.authUserId!);
+    res.json({ success: true, data });
+  } catch (error) { next(error); }
 });
 
 /**

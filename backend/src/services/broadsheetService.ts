@@ -2,7 +2,7 @@ import { supabaseAdmin } from '../config/supabase';
 import { AppError, NotFoundError, ForbiddenError, ConflictError, ValidationError } from '../middleware/errorHandler';
 import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
-import { ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
+import { ensureTeacherAssignedToClass, ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
 import { calculateSubjectTotal } from '../utils/resultCalculations';
 
 interface SubmitBroadsheetInput {
@@ -153,6 +153,23 @@ export async function submitBroadsheet(
   );
 
   return created;
+}
+
+export async function submitClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, teacherId: string, teacherUserId: string) {
+  await ensureTeacherAssignedToClass(teacherId, input.class_id, input.session_id);
+  const { data: classTeacher, error: classTeacherError } = await supabaseAdmin.from('teacher_class_assignments')
+    .select('id').eq('teacher_id', teacherId).eq('class_id', input.class_id).eq('session_id', input.session_id)
+    .eq('is_class_teacher', true).is('unassigned_at', null).maybeSingle();
+  if (classTeacherError || !classTeacher) throw new ForbiddenError('Only the assigned Class Teacher can submit the complete class broadsheet');
+
+  const { data: subjects, error: subjectsError } = await supabaseAdmin.from('class_subject_assignments')
+    .select('subject_id').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
+  if (subjectsError || !subjects?.length) throw new ValidationError('No active subjects are assigned to this class');
+
+  for (const assignment of subjects) {
+    await submitBroadsheet({ ...input, subject_id: assignment.subject_id }, teacherId, teacherUserId);
+  }
+  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, subjects_submitted: subjects.length };
 }
 
 export async function returnBroadsheet(

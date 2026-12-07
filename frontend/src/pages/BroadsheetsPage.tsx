@@ -108,6 +108,17 @@ export default function BroadsheetsPage() {
     }
   };
 
+  const submitWholeClassBroadsheet = async () => {
+    if (!selectedTeacherClassId || !teacherAcademicContext) return;
+    setSubmitting(true);
+    const result = await call('/broadsheets/submit-class', { method: 'POST', body: { class_id: selectedTeacherClassId, ...teacherAcademicContext } });
+    if (result.success) {
+      showToast('success', 'Complete class broadsheet submitted to Admin');
+      await Promise.all([fetchBroadsheets(), loadTeacherBroadsheet()]);
+    } else showToast('error', result.error || 'Failed to submit the complete class broadsheet');
+    setSubmitting(false);
+  };
+
   const handleApproveBroadsheet = async (broadsheet: BroadsheetSubmission) => {
     const result = await call(`/broadsheets/${broadsheet.id}/approve`, {
       method: 'POST',
@@ -235,6 +246,7 @@ export default function BroadsheetsPage() {
     },
   ];
 
+
   return (
     <div>
       <div className="page-header">
@@ -245,18 +257,19 @@ export default function BroadsheetsPage() {
       </div>
 
       {isTeacher && (
-        <Card title="Complete Class Broadsheet" subtitle="Your authorized class roster and all applicable subject columns. Empty score cells mean no score has been saved yet." action={<div className="flex flex-wrap items-center gap-2">{teacherClasses.length > 1 && <select aria-label="Select class broadsheet" className="form-input h-9 min-w-40 py-1 text-sm" value={selectedTeacherClassId} onChange={(event) => selectTeacherClass(event.target.value)}>{teacherClasses.map((classItem) => <option key={classItem.id} value={classItem.id}>{classItem.name}</option>)}</select>}<Button size="sm" variant="secondary" onClick={() => loadTeacherBroadsheet()} loading={teacherBroadsheetLoading}>Refresh</Button><Button size="sm" onClick={() => openPrintableDocument(teacherBroadsheetHtml)} disabled={!teacherBroadsheetHtml}>Print / Save as PDF</Button></div>} padding="none" hover={false}>
+        <Card title="Complete Class Broadsheet" subtitle="Your authorized class roster and all applicable subject columns. Empty score cells mean no score has been saved yet." action={<div className="flex flex-wrap items-center gap-2">{teacherClasses.length > 1 && <select aria-label="Select class broadsheet" className="form-input h-9 min-w-40 py-1 text-sm" value={selectedTeacherClassId} onChange={(event) => selectTeacherClass(event.target.value)}>{teacherClasses.map((classItem) => <option key={classItem.id} value={classItem.id}>{classItem.name}</option>)}</select>}<Button size="sm" variant="secondary" onClick={() => loadTeacherBroadsheet()} loading={teacherBroadsheetLoading}>Refresh</Button><Button size="sm" variant="secondary" onClick={() => openPrintableDocument(teacherBroadsheetHtml)} disabled={!teacherBroadsheetHtml}>Print / Save as PDF</Button><Button size="sm" onClick={submitWholeClassBroadsheet} loading={submitting} disabled={!teacherBroadsheetHtml || !teacherAcademicContext}>Submit Complete Broadsheet</Button></div>} padding="none" hover={false}>
           {teacherBroadsheetLoading ? <div className="p-8 text-center text-gray-500">Loading your complete class broadsheet...</div> : teacherBroadsheetHtml ? <iframe title="Complete class broadsheet" className="h-[820px] w-full border-0 bg-white" srcDoc={teacherBroadsheetHtml} /> : <div className="p-8 text-center text-gray-500">No current class assignment or current term is available for a broadsheet.</div>}
         </Card>
       )}
-      <Card className={isTeacher ? 'mt-6' : ''}>
+      {isTeacher && teacherBroadsheetHtml && <Card title="Broadsheet Submitted for Review" className="mt-6" padding="none" hover={false}><iframe title="Submitted complete class broadsheet" className="h-[820px] w-full border-0 bg-white" srcDoc={teacherBroadsheetHtml} /></Card>}
+      {!isTeacher && <Card className="mt-6">
         <Table
           columns={columns}
           data={broadsheets}
           loading={loading}
-          emptyMessage={isTeacher ? 'Your full class broadsheet is shown above. Submission rows appear here after a broadsheet is saved or returned.' : 'No broadsheets found'}
+          emptyMessage="No broadsheets found"
         />
-      </Card>
+      </Card>}
 
       <Modal
         open={showReturnModal}
