@@ -1,4 +1,4 @@
-import { supabaseAdmin } from '../config/supabase';
+﻿import { supabaseAdmin } from '../config/supabase';
 import { AppError, NotFoundError, ForbiddenError, ConflictError, ValidationError } from '../middleware/errorHandler';
 import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
@@ -844,7 +844,7 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
     supabaseAdmin.from('enrollments').select('student:students(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
     supabaseAdmin.from('class_subject_assignments').select('subject:subjects(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true),
     supabaseAdmin.from('scores').select('*, subject:subjects(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
-    supabaseAdmin.from('results').select('*, student:students(*), class:classes(*), session:academic_sessions(*), term:terms(*), scores:result_subjects(*, subject:subjects(*)), personal_assessment:personal_assessments(*)').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).neq('status', 'archived'),
+    supabaseAdmin.from('results').select('*, student:students(*), class:classes(*), session:academic_sessions(*), term:terms(*), scores:result_subjects(*, subject:subjects(*))').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).neq('status', 'archived'),
     supabaseAdmin.from('personal_assessments').select('*').eq('session_id', input.session_id).eq('term_id', input.term_id),
     supabaseAdmin.from('attendance').select('student_id, status').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
     supabaseAdmin.from('student_fee_overrides').select('student_id, amount, payment_deadline').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id),
@@ -1040,3 +1040,4 @@ export async function regenerateResult(
     reason.trim()
   );
 }
+
