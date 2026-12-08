@@ -6,6 +6,7 @@ import { checkAllBroadsheetsApproved } from './broadsheetService';
 import { getSchoolSettings, getGradingRules } from './settingsService';
 import { calculateCumulativeAverage as meanCumulativeAverage, calculateSubjectTotal, calculateTermAverage, calculateCompetitionPositions } from '../utils/resultCalculations';
 import { getClassTeacherResolution } from './classTeacherService';
+import config from '../config/env';
 
 interface GenerateResultInput {
   student_id: string;
@@ -539,12 +540,14 @@ export async function reviewResult(resultId: string, reviewedBy: string) {
       reviewed_at: new Date().toISOString(),
     })
     .eq('id', resultId)
+    .eq('status', 'generated')
     .select()
-    .single();
+    .maybeSingle();
 
-  if (error || !updated) {
+  if (error) {
     throw new AppError('Failed to review result', 500);
   }
+  if (!updated) throw new ConflictError('Result status changed before review could be completed');
 
   await logAudit(reviewedBy, {
     action: 'result_reviewed',
@@ -553,6 +556,58 @@ export async function reviewResult(resultId: string, reviewedBy: string) {
   });
 
   return updated;
+}
+
+export async function reviewBulkClassResults(input: GenerateBulkResultInput, reviewedBy: string) {
+  if (!config.auditLoggingEnabled) throw new AppError('Bulk approval is unavailable while audit logging is disabled', 503);
+  const [{ data: enrollments, error: enrollmentError }, { data: results, error: resultsError }] = await Promise.all([
+    supabaseAdmin.from('enrollments').select('student_id, student:students(first_name, middle_name, last_name)').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
+    supabaseAdmin.from('results').select('id, student_id, class_id, session_id, status, term_average').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).neq('status', 'archived'),
+  ]);
+  if (enrollmentError || resultsError) throw new AppError('Unable to load class results for bulk review', 500);
+  if (!enrollments?.length) throw new NotFoundError('No enrolled students were found for this class and session');
+  const resultsByStudent = new Map((results || []).map((item: any) => [item.student_id, item]));
+  const namesByStudent = new Map((enrollments as any[]).map((item) => [item.student_id, item.student]));
+  const summary = { total_students: enrollments.length, reviewed: 0, excluded: 0, failed: 0, audit_logged: false, details: [] as Array<{ student_id: string; student_name: string; status: 'reviewed' | 'excluded' | 'failed'; reason?: string }> };
+
+  for (const enrollment of enrollments as any[]) {
+    const studentId = enrollment.student_id;
+    const student = namesByStudent.get(studentId) as any;
+    const studentName = `${student?.first_name || ''} ${student?.middle_name || ''} ${student?.last_name || ''}`.trim();
+    const result = resultsByStudent.get(studentId) as any;
+    if (!result) {
+      summary.excluded++;
+      summary.details.push({ student_id: studentId, student_name: studentName, status: 'excluded', reason: 'No generated result exists' });
+      continue;
+    }
+    if (result.status !== 'generated') {
+      summary.excluded++;
+      summary.details.push({ student_id: studentId, student_name: studentName, status: 'excluded', reason: `Result is ${result.status}, not awaiting review` });
+      continue;
+    }
+    try {
+      await assertGeneratedResultComplete(result);
+      await reviewResult(result.id, reviewedBy);
+      summary.reviewed++;
+      summary.details.push({ student_id: studentId, student_name: studentName, status: 'reviewed' });
+    } catch (error: any) {
+      const status = error instanceof ValidationError ? 'excluded' : 'failed';
+      if (status === 'excluded') summary.excluded++;
+      else summary.failed++;
+      summary.details.push({ student_id: studentId, student_name: studentName, status, reason: error.message || 'Review failed' });
+    }
+  }
+
+  summary.audit_logged = await logAudit(reviewedBy, {
+    action: 'bulk_results_reviewed',
+    entity_type: 'result',
+    metadata: {
+      ...input,
+      affected_result_ids: (results || []).filter((item: any) => summary.details.some((entry) => entry.student_id === item.student_id && entry.status === 'reviewed')).map((item: any) => item.id),
+      outcome: { total_students: summary.total_students, reviewed: summary.reviewed, excluded: summary.excluded, failed: summary.failed },
+    },
+  });
+  return summary;
 }
 
 export async function publishResult(resultId: string, publishedBy: string) {
@@ -579,12 +634,14 @@ export async function publishResult(resultId: string, publishedBy: string) {
       published_at: new Date().toISOString(),
     })
     .eq('id', resultId)
+    .eq('status', 'reviewed')
     .select()
-    .single();
+    .maybeSingle();
 
-  if (error || !updated) {
+  if (error) {
     throw new AppError('Failed to publish result', 500);
   }
+  if (!updated) throw new ConflictError('Result status changed before publication could be completed');
 
   await logAudit(publishedBy, {
     action: 'result_published',
@@ -622,6 +679,7 @@ export async function publishResult(resultId: string, publishedBy: string) {
 }
 
 export async function publishBulkClassResults(input: GenerateBulkResultInput, publishedBy: string) {
+  if (!config.auditLoggingEnabled) throw new AppError('Bulk publication is unavailable while audit logging is disabled', 503);
   const [{ data: enrollments, error: enrollmentError }, { data: results, error: resultsError }] = await Promise.all([
     supabaseAdmin.from('enrollments').select('student_id').eq('class_id', input.class_id).eq('session_id', input.session_id).is('unenrolled_at', null),
     supabaseAdmin.from('results').select('id, student_id, class_id, session_id, status, term_average').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id).neq('status', 'archived'),
@@ -630,23 +688,40 @@ export async function publishBulkClassResults(input: GenerateBulkResultInput, pu
   const enrolledStudentIds = (enrollments || []).map((row: any) => row.student_id);
   if (!enrolledStudentIds.length) throw new NotFoundError('No enrolled students were found for this class and session');
   const resultsByStudent = new Map((results || []).map((result: any) => [result.student_id, result]));
-  const missing = enrolledStudentIds.filter((studentId: string) => resultsByStudent.get(studentId)?.status !== 'reviewed');
-  if (missing.length) throw new ConflictError(`Cannot publish the class: ${missing.length} enrolled student result(s) are missing or not reviewed`);
-
-  for (const studentId of enrolledStudentIds) await assertGeneratedResultComplete(resultsByStudent.get(studentId));
-
-  const summary = { total_students: enrolledStudentIds.length, published: 0, failed: 0, details: [] as Array<{ result_id: string; student_id: string; status: 'published' | 'failed'; reason?: string }> };
+  const summary = { total_students: enrolledStudentIds.length, published: 0, excluded: 0, failed: 0, audit_logged: false, details: [] as Array<{ result_id?: string; student_id: string; status: 'published' | 'excluded' | 'failed'; reason?: string }> };
   for (const studentId of enrolledStudentIds) {
     const result = resultsByStudent.get(studentId) as any;
+    if (!result) {
+      summary.excluded++;
+      summary.details.push({ student_id: studentId, status: 'excluded', reason: 'No reviewed result exists' });
+      continue;
+    }
+    if (result.status !== 'reviewed') {
+      summary.excluded++;
+      summary.details.push({ result_id: result.id, student_id: studentId, status: 'excluded', reason: `Result is ${result.status}, not approved for publication` });
+      continue;
+    }
     try {
+      await assertGeneratedResultComplete(result);
       await publishResult(result.id, publishedBy);
       summary.published++;
       summary.details.push({ result_id: result.id, student_id: studentId, status: 'published' });
     } catch (error: any) {
-      summary.failed++;
-      summary.details.push({ result_id: result.id, student_id: studentId, status: 'failed', reason: error.message || 'Publishing failed' });
+      const status = error instanceof ValidationError ? 'excluded' : 'failed';
+      if (status === 'excluded') summary.excluded++;
+      else summary.failed++;
+      summary.details.push({ result_id: result.id, student_id: studentId, status, reason: error.message || 'Publishing failed' });
     }
   }
+  summary.audit_logged = await logAudit(publishedBy, {
+    action: 'bulk_results_published',
+    entity_type: 'result',
+    metadata: {
+      ...input,
+      affected_result_ids: summary.details.filter((item) => item.status === 'published').map((item) => item.result_id),
+      outcome: { total_students: summary.total_students, published: summary.published, excluded: summary.excluded, failed: summary.failed },
+    },
+  });
   return summary;
 }
 

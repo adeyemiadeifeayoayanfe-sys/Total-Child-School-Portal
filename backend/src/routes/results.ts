@@ -4,7 +4,7 @@ import { authenticate, authorizeAdmin, authorizeParent } from '../middleware/aut
 import { validate, validateQuery } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
 import { generateIndividualResultSchema, generateBulkResultSchema, publishResultSchema, reviewResultSchema, regenerateResultSchema } from '../validators/result';
-import { generateIndividualResult, generateBulkClassResults, reviewResult, publishResult, publishBulkClassResults, getResultById, getResults, getResultHistory, regenerateResult, getClassReportCards } from '../services/resultService';
+import { generateIndividualResult, generateBulkClassResults, reviewResult, reviewBulkClassResults, publishResult, publishBulkClassResults, getResultById, getResults, getResultHistory, regenerateResult, getClassReportCards } from '../services/resultService';
 
 const router = Router();
 
@@ -105,6 +105,15 @@ router.post('/bulk-generate', authenticate, authorizeAdmin, validate(generateBul
       success: true,
       data: summary,
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/bulk-review', authenticate, authorizeAdmin, validate(generateBulkResultSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const summary = await reviewBulkClassResults(req.body, req.authUserId!);
+    res.json({ success: true, data: summary });
   } catch (error) {
     next(error);
   }

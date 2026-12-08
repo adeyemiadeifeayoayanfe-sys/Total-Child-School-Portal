@@ -4,6 +4,7 @@ export interface GradeRule {
   grade: string;
   min_score: number;
   max_score: number;
+  remarks?: string | null;
   description?: string | null;
 }
 
@@ -53,6 +54,28 @@ const behaviourMark = (value: unknown, grade: string) => {
 const hasValue = (value: unknown) =>
   value !== null && value !== undefined && value !== '';
 
+const displayAcademicTerm = (value: unknown) => {
+  const name = String(value || '').trim().replace(/\s+term$/i, '');
+  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)} Term` : '';
+};
+
+const getGradeRule = (value: unknown, rules: GradeRule[]) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return rules.find((rule) => value >= Number(rule.min_score) && value <= Number(rule.max_score));
+};
+
+const isCompleteSubject = (item: any) =>
+  requiredPrintComponents.every(({ key, maximum }) =>
+    typeof item?.[key] === 'number' && Number.isFinite(item[key]) && item[key] >= 0 && item[key] <= maximum
+  );
+
+const requiredPrintComponents = [
+  { key: 'test1', maximum: 20 },
+  { key: 'test2', maximum: 20 },
+  { key: 'test3', maximum: 20 },
+  { key: 'examination', maximum: 40 },
+] as const;
+
 export function reportCardDocument(
   result: any,
   gradeRules: GradeRule[] = [],
@@ -96,8 +119,13 @@ export function reportCardDocument(
 
   const subjectRows = (result.scores || [])
     .map(
-      (item: any) =>
-        `<tr><td class="left">${escapeHtml(item.subject?.name || '')}</td><td>${score(item.test1)}</td><td>${score(item.test2)}</td><td>${score(item.test3)}</td><td>${score(item.examination)}</td><td>${score(item.total)}</td><td>${score(item.percentage)}</td><td>${score(item.grade)}</td><td>${escapeHtml(item.remark || '')}</td></tr>`
+      (item: any) => {
+        const subjectComplete = isCompleteSubject(item);
+        const subjectRule = getGradeRule(Number(item.percentage ?? item.total), gradeRules);
+        const grade = subjectComplete ? item.grade || subjectRule?.grade : '';
+        const remark = subjectComplete ? item.remark || item.remarks || subjectRule?.remarks || subjectRule?.description || '' : '';
+        return `<tr class="subject-row"><td class="left subject-name">${escapeHtml(item.subject?.name || '')}</td><td>${score(item.test1)}</td><td>${score(item.test2)}</td><td>${score(item.test3)}</td><td>${score(item.examination)}</td><td>${subjectComplete ? score(item.total) : ''}</td><td>${subjectComplete ? score(item.percentage) : ''}</td><td>${escapeHtml(grade)}</td><td class="remark">${escapeHtml(remark)}</td></tr>`;
+      }
     )
     .join('');
 
@@ -105,7 +133,7 @@ export function reportCardDocument(
 
   const complete =
     allScores.length > 0 &&
-    allScores.every((item: any) => hasValue(item.total));
+    allScores.every((item: any) => isCompleteSubject(item));
 
   const overallTotal = complete
     ? allScores.reduce(
@@ -114,9 +142,10 @@ export function reportCardDocument(
       )
     : '';
 
-  const overallPercentage = complete
-    ? Number(result.term_average ?? overallTotal / allScores.length).toFixed(2)
+  const overallAverage = complete
+    ? Number(result.term_average ?? overallTotal / allScores.length)
     : '';
+  const overallRule = getGradeRule(overallAverage, gradeRules);
 
   const isThirdTerm = String(result.term?.name || '')
     .trim()
@@ -161,7 +190,7 @@ export function reportCardDocument(
     <table class="info">
       <tr>
         <td class="label">Term</td>
-        <td>${escapeHtml(result.term?.name || '')}</td>
+        <td>${escapeHtml(displayAcademicTerm(result.term?.name))}</td>
         <td class="label">Academic Session</td>
         <td>${escapeHtml(result.session?.name || '')}</td>
         <td class="label">Session</td>
@@ -202,6 +231,7 @@ export function reportCardDocument(
     <div class="section">COGNITIVE (PERFORMANCE IN SUBJECT)</div>
 
     <table class="cognitive">
+      <colgroup><col style="width:25%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:9%"><col style="width:18%"></colgroup>
       <thead>
         <tr>
           <th>SUBJECTS</th>
@@ -218,17 +248,26 @@ export function reportCardDocument(
       <tbody>
         ${subjectRows}
         <tr class="overall">
-          <td class="left">OVERALL TOTAL</td>
+          <td class="left">OVERALL PERFORMANCE</td>
           <td colspan="4"></td>
           <td>${score(overallTotal)}</td>
-          <td>${score(overallPercentage)}</td>
-          <td colspan="2">${complete ? '' : 'IN PROGRESS'}</td>
+          <td>${overallAverage === '' ? '' : overallAverage.toFixed(2)}</td>
+          <td>${complete ? escapeHtml(overallRule?.grade || '') : ''}</td>
+          <td class="remark">${complete ? escapeHtml(overallRule?.remarks || overallRule?.description || '') : 'IN PROGRESS'}</td>
         </tr>
       </tbody>
     </table>
 
+    <div class="section overall-heading">OVERALL PERFORMANCE AND ASSESSMENT</div>
     <div class="bottom">
       <div>
+        <table class="performance-summary">
+          <tbody>
+            <tr><td class="label">Overall Average</td><td>${overallAverage === '' ? '' : `${overallAverage.toFixed(2)}%`}</td><td class="label">Grade</td><td>${complete ? escapeHtml(overallRule?.grade || '') : ''}</td></tr>
+            <tr><td class="label">Overall Remark</td><td colspan="3">${complete ? escapeHtml(overallRule?.remarks || overallRule?.description || '') : 'IN PROGRESS'}</td></tr>
+            ${isThirdTerm ? `<tr><td class="label">Class Position</td><td>${score(result.term_position)}</td><td class="label">Attendance</td><td>${score(totalAttendance)} / ${score(report.school_open_days)}</td></tr>` : `<tr><td class="label">Attendance</td><td>${score(totalAttendance)} / ${score(report.school_open_days)}</td><td class="label">Attendance %</td><td>${attendance}</td></tr>`}
+          </tbody>
+        </table>
         <div class="section">BEHAVIOURAL ASSESSMENT</div>
         <table class="behaviour">
           <thead>
@@ -250,27 +289,27 @@ export function reportCardDocument(
     <table class="comments">
       <tr>
         <td class="label">Class Teacher's Comment</td>
-        <td>${escapeHtml(assessment?.teacher_comment || '')}</td>
+        <td colspan="5">${escapeHtml(assessment?.teacher_comment || '')}</td>
       </tr>
       <tr>
         <td class="label">Class Teacher's Name</td>
         <td>${escapeHtml(report.class_teacher_name || '')}</td>
         <td class="label">Signature</td>
         <td></td>
+        <td class="label">Date</td><td></td>
       </tr>
       <tr>
         <td class="label">Head Teacher's Comment</td>
-        <td>${escapeHtml(assessment?.head_teacher_comment || '')}</td>
+        <td colspan="5">${escapeHtml(assessment?.head_teacher_comment || '')}</td>
       </tr>
       <tr>
-        <td class="label">Head Teacher's Signature</td>
-        <td></td>
+        <td class="label">Head Teacher's Signature</td><td></td><td class="label">Date</td><td></td><td colspan="2"></td>
       </tr>
       <tr>
         <td class="label">Next Term's Fees</td>
-        <td>${escapeHtml(report.fee?.amount ?? settings.next_term_fees ?? '')}</td>
+        <td colspan="2">${escapeHtml(report.fee?.amount ?? settings.next_term_fees ?? '')}</td>
         <td class="label">Payable on or before</td>
-        <td>${escapeHtml(report.fee?.payment_deadline ?? settings.payment_deadline ?? '')}</td>
+        <td colspan="2">${escapeHtml(report.fee?.payment_deadline ?? settings.payment_deadline ?? '')}</td>
       </tr>
     </table>
   </section>`;
@@ -291,34 +330,44 @@ export function reportCardsDocument(
 <head>
   <title>${escapeHtml(title)}</title>
   <style>
-    @page{size:A4 portrait;margin:9mm}
+    @page{size:A4 portrait;margin:8mm}
     *{box-sizing:border-box}
-    body{font-family:Arial,sans-serif;font-size:9px;color:#000;margin:0}
-    .report-card{break-after:page}
-    .report-card:last-child{break-after:auto}
+    body{font-family:Arial,sans-serif;font-size:9.5px;line-height:1.2;color:#000;margin:0}
+    .report-card{break-after:page;page-break-after:always}
+    .report-card:last-child{break-after:auto;page-break-after:auto}
     .sample{text-align:center;font-weight:bold;margin-bottom:4px}
-    .head{display:grid;grid-template-columns:85px 1fr 85px;align-items:center;text-align:center;margin-bottom:8px}
-    .head img{max-width:70px;max-height:70px}
-    .photo{height:84px;border:1px solid #000;display:flex;align-items:center;justify-content:center}
-    .photo img{max-height:82px;max-width:83px}
+    .head{display:grid;grid-template-columns:78px 1fr 78px;align-items:center;text-align:center;margin-bottom:6px;gap:6px}
+    .head img{max-width:68px;max-height:68px}
+    .photo{height:76px;border:1px solid #000;display:flex;align-items:center;justify-content:center}
+    .photo img{max-height:74px;max-width:76px}
     .head h1,.head h2,.head p{margin:2px 0}
-    .head h1{font-size:13px}
-    .head h2{font-size:12px}
+    .head h1{font-size:12px}
+    .head h2{font-size:11px}
     table{width:100%;border-collapse:collapse}
-    td,th{border:1px solid #000;padding:2px;text-align:center;vertical-align:middle}
+    td,th{border:1px solid #000;padding:3px;text-align:center;vertical-align:middle;background:#fff;color:#000}
     th{font-weight:bold}
     .left{text-align:left;font-weight:bold}
-    .section{text-align:center;font-weight:bold;margin:10px 0 3px}
-    .info td{height:16px}
+    .section{text-align:center;font-weight:bold;margin:8px 0 4px;padding:3px;background:#eee;border:1px solid #000}
+    .info td{min-height:17px}
     .info .label{font-weight:bold;text-align:left}
-    .cognitive th{height:34px}
+    .cognitive{table-layout:fixed}
+    .cognitive th{height:30px;padding:4px 2px}
+    .cognitive td{min-height:22px;padding:4px 3px;overflow-wrap:anywhere}
+    .cognitive .subject-name{width:25%;overflow-wrap:break-word}
+    .cognitive .remark{text-align:left;white-space:normal;overflow-wrap:anywhere}
     .overall td{font-weight:bold}
-    .bottom{display:grid;grid-template-columns:3fr 1.3fr;gap:24px;margin-top:28px}
-    .behaviour td{height:16px}
-    .comments{margin-top:18px}
-    .comments td{height:18px;text-align:left}
-    .comments .label{width:37%;font-weight:bold}
-    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+    .overall-heading{margin-top:9px}
+    .bottom{display:grid;grid-template-columns:1.55fr 1fr;gap:12px;margin-top:6px;align-items:start}
+    .performance-summary{margin-bottom:6px}
+    .performance-summary .label{font-weight:bold;text-align:left;width:24%}
+    .performance-summary td{text-align:left;min-height:20px}
+    .behaviour td{height:19px}
+    .comments{margin-top:11px;table-layout:fixed}
+    .comments td{min-height:23px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+    .comments .label{width:21%;font-weight:bold}
+    .comments tr:first-child td:nth-child(2),.comments tr:nth-child(3) td:nth-child(2){min-height:35px}
+    .comments tr:nth-child(2) td,.comments tr:nth-child(4) td{height:28px}
+    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.report-card{break-inside:avoid}}
   </style>
 </head>
 <body>
@@ -346,7 +395,7 @@ export function broadsheetDocument(data: any, prototype = false): string {
       String(left.student?.first_name || '').localeCompare(String(right.student?.first_name || ''), undefined, { sensitivity: 'base' })
     );
     const schoolSettings = data.school_settings || {};
-    const pageHeader = (title: string) => `${sample}<div class="head">${schoolSettings.school_logo ? `<img class="school-logo" src="${escapeHtml(schoolSettings.school_logo)}" alt="School logo">` : ''}<div><h1>${escapeHtml(schoolSettings.organization_name || '')}</h1><h2>${escapeHtml(schoolSettings.school_name || '')}</h2><p>${escapeHtml(schoolSettings.school_address || '')}</p><p>${escapeHtml(schoolSettings.school_section || '')}</p><strong>${title}</strong></div></div><div class="context"><span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span><span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span><span>Term: <strong>${escapeHtml(data.term?.name || '')}</strong></span></div>`;
+    const pageHeader = (title: string) => `${sample}<div class="head">${schoolSettings.school_logo ? `<img class="school-logo" src="${escapeHtml(schoolSettings.school_logo)}" alt="School logo">` : ''}<div><h1>${escapeHtml(schoolSettings.organization_name || '')}</h1><h2>${escapeHtml(schoolSettings.school_name || '')}</h2><p>${escapeHtml(schoolSettings.school_address || '')}</p><p>${escapeHtml(schoolSettings.school_section || '')}</p><strong>${title}</strong></div></div><div class="context"><span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span><span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span><span>Term: <strong>${escapeHtml(displayAcademicTerm(data.term?.name))}</strong></span></div>`;
     const identityHeaders = '<th rowspan="2">S/N</th><th rowspan="2">NAME OF PUPILS</th><th rowspan="2">ADMISSION NO.</th>';
     const identityCells = (item: any, index: number) => `<td>${index + 1}</td><td class="name">${escapeHtml(formatStudentName(item.student))}</td><td>${escapeHtml(item.student?.admission_number || '')}</td>`;
     const pages = subjectPages.map((pageSubjects, pageIndex) => {
@@ -526,7 +575,7 @@ export function broadsheetDocument(data: any, prototype = false): string {
   <div class="context">
     <span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span>
     <span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span>
-    <span>Term: <strong>${escapeHtml(data.term?.name || '')}</strong></span>
+    <span>Term: <strong>${escapeHtml(displayAcademicTerm(data.term?.name))}</strong></span>
     <span>Subject: <strong>${escapeHtml(data.subject?.name || '')}</strong></span>
   </div>
   <div class="wrap">
