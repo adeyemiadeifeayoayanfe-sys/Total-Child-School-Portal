@@ -857,7 +857,27 @@ export async function getClassReportCards(input: GenerateBulkResultInput) {
     ? await supabaseAdmin.from('result_subjects').select('*, subject:subjects(*)').in('result_id', resultIds)
     : { data: [], error: null };
   if (!classResponse.data || !sessionResponse.data || !termResponse.data) throw new NotFoundError('Class, session, or term not found');
-  if (enrollmentResponse.error || subjectResponse.error || scoresResponse.error || resultsResponse.error || resultSubjectsResponse.error || assessmentsResponse.error || attendanceResponse.error || overridesResponse.error || feeResponse.error) throw new AppError('Failed to prepare class report cards', 500);
+  const failedQueries: Array<{ query: string; error: { code?: string; message?: string } }> = [];
+
+  if (enrollmentResponse.error) failedQueries.push({ query: 'enrollments', error: enrollmentResponse.error });
+  if (subjectResponse.error) failedQueries.push({ query: 'class_subject_assignments', error: subjectResponse.error });
+  if (scoresResponse.error) failedQueries.push({ query: 'scores', error: scoresResponse.error });
+  if (resultsResponse.error) failedQueries.push({ query: 'results', error: resultsResponse.error });
+  if (resultSubjectsResponse.error) failedQueries.push({ query: 'result_subjects', error: resultSubjectsResponse.error });
+  if (assessmentsResponse.error) failedQueries.push({ query: 'personal_assessments', error: assessmentsResponse.error });
+  if (attendanceResponse.error) failedQueries.push({ query: 'attendance', error: attendanceResponse.error });
+  if (overridesResponse.error) failedQueries.push({ query: 'student_fee_overrides', error: overridesResponse.error });
+  if (feeResponse.error) failedQueries.push({ query: 'class_fee_schedules', error: feeResponse.error });
+
+  if (failedQueries.length > 0) {
+    console.error('[results] Class report-card preparation failed:', failedQueries.map(({ query, error }) => ({
+      query,
+      code: error.code,
+      message: error.message,
+    })));
+
+    throw new AppError('Failed to prepare class report cards', 500);
+  }
   const resultsByStudent = new Map((resultsResponse.data || []).map((item: any) => [item.student_id, item]));
   const resultSubjectsByResult = new Map<string, any[]>();
   for (const item of resultSubjectsResponse.data || []) resultSubjectsByResult.set(item.result_id, [...(resultSubjectsByResult.get(item.result_id) || []), item]);
@@ -1020,4 +1040,3 @@ export async function regenerateResult(
     reason.trim()
   );
 }
-
