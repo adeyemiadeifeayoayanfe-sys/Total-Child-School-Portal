@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const calculations = require('../dist/utils/resultCalculations.js');
 const attendance = require('../dist/utils/attendanceCalculations.js');
 const classTeacher = require('../dist/utils/classTeacherResolution.js');
+const classBroadsheetState = require('../dist/utils/classBroadsheetState.js');
 
 test('score total distinguishes valid zeroes from missing scores', () => {
   assert.equal(calculations.calculateSubjectTotal({ test1: 0, test2: 0, test3: 0, examination: 0 }), 0);
@@ -72,4 +73,13 @@ test('class-teacher resolution reports missing, inactive and ambiguous assignmen
   assert.equal(classTeacher.resolveClassTeacherAssignment([], teachers, 'class-a', 'session-a').status, 'unassigned');
   assert.equal(classTeacher.resolveClassTeacherAssignment([{ ...base, teacher_id: 'teacher-b' }], teachers, 'class-a', 'session-a').status, 'inactive');
   assert.equal(classTeacher.resolveClassTeacherAssignment([{ ...base, teacher_id: 'teacher-a' }, { ...base, teacher_id: 'teacher-b' }], teachers, 'class-a', 'session-a').status, 'ambiguous');
+});
+
+test('class broadsheet lifecycle has one pending, approved or returned state', () => {
+  const subjects = ['math', 'english'];
+  assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, subjects.map((subject_id) => ({ subject_id, status: 'submitted' }))), 'pending');
+  assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, subjects.map((subject_id) => ({ subject_id, status: 'approved' }))), 'approved');
+  assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, subjects.map((subject_id) => ({ subject_id, status: 'returned' }))), 'returned');
+  assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, [{ subject_id: 'math', status: 'submitted' }, { subject_id: 'english', status: 'draft' }]), 'partial');
+  assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, []), 'draft');
 });

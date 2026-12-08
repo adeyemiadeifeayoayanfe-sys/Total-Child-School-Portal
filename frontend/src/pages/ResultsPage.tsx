@@ -26,7 +26,7 @@ const missingScoreLabels = (scores: any[] = []) => scores.flatMap((item) =>
 
 const displayTerm = (term: unknown) => {
   const name = String(term || '').trim().replace(/\s+term$/i, '');
-  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)} Term` : 'â€”';
+  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)} Term` : '—';
 };
 
 export default function ResultsPage() {
@@ -503,7 +503,7 @@ export default function ResultsPage() {
   const getCompilationStatus = (card: any) => {
     if (card.status === 'published') return 'Published';
     if (card.status === 'reviewed') return 'Approved';
-    if (card.status === 'generated') return 'Generated â€” Awaiting Review';
+    if (card.status === 'generated') return 'Generated — Awaiting Review';
     if (card.status === 'draft') return 'Draft';
     const missing = missingScoreLabels(card.scores || []);
     if (missing.length || !card.scores?.length) return 'Incomplete';
@@ -516,16 +516,16 @@ export default function ResultsPage() {
     if (!card.id || String(card.id).startsWith('preview:')) return card.scores?.length ? 'Scores are complete; result has not been generated' : 'No saved result or scores';
     if (card.status === 'generated') return 'Awaiting administrator review';
     if (card.status === 'reviewed') return 'Approved; awaiting publication';
-    return 'â€”';
+    return '—';
   };
 
   const classCompilationColumns = [
     { key: 'student', header: 'Student', render: (card: any) => formatStudentName(card.student) },
-    { key: 'admission', header: 'Admission No.', render: (card: any) => card.student?.admission_number || 'â€”' },
+    { key: 'admission', header: 'Admission No.', render: (card: any) => card.student?.admission_number || '—' },
     { key: 'status', header: 'Result Status', render: (card: any) => <span>{getCompilationStatus(card)}</span> },
-    { key: 'average', header: 'Average', render: (card: any) => card.term_average == null ? 'â€”' : `${Number(card.term_average).toFixed(2)}%` },
-    ...(String(sessions.find((item) => item.id === selectedSessionId)?.terms?.find((item: any) => item.id === selectedTermId)?.name || '').toLowerCase().includes('third') ? [{ key: 'position', header: 'Position', render: (card: any) => card.term_position ?? 'â€”' }] : []),
-    { key: 'issues', header: 'Outstanding Issue', render: (card: any) => <span className={getCompilationIssue(card) === 'â€”' ? '' : 'text-amber-800'}>{getCompilationIssue(card)}</span> },
+    { key: 'average', header: 'Average', render: (card: any) => card.term_average == null ? '—' : `${Number(card.term_average).toFixed(2)}%` },
+    ...(String(sessions.find((item) => item.id === selectedSessionId)?.terms?.find((item: any) => item.id === selectedTermId)?.name || '').toLowerCase().includes('third') ? [{ key: 'position', header: 'Position', render: (card: any) => card.term_position ?? '—' }] : []),
+    { key: 'issues', header: 'Outstanding Issue', render: (card: any) => <span className={getCompilationIssue(card) === '—' ? '' : 'text-amber-800'}>{getCompilationIssue(card)}</span> },
     { key: 'actions', header: 'Actions', render: (card: any) => <Button size="sm" variant="outline" onClick={() => openCompilationCard(card)}>{card.id && !String(card.id).startsWith('preview:') ? 'Inspect Result' : 'Preview Incomplete'}</Button> },
   ];
   return (
@@ -782,14 +782,14 @@ export default function ResultsPage() {
       <Modal open={showBulkReviewModal} onClose={() => !submitting && setShowBulkReviewModal(false)} title="Approve Eligible Class Results">
         <div className="grid gap-4">
           <p className="text-sm text-gray-700">This reviews generated, complete results for the selected class. Results without complete valid subject scores will be excluded and listed with reasons. This action will not publish results.</p>
-          <p className="rounded border p-3 text-sm">{classes.find((item) => item.id === selectedClassId)?.name || 'Class'} Â· {sessions.find((item) => item.id === selectedSessionId)?.name || 'Session'} Â· {displayTerm(sessions.find((item) => item.id === selectedSessionId)?.terms?.find((item: any) => item.id === selectedTermId)?.name)}</p>
+          <p className="rounded border p-3 text-sm">{classes.find((item) => item.id === selectedClassId)?.name || 'Class'} · {sessions.find((item) => item.id === selectedSessionId)?.name || 'Session'} · {displayTerm(sessions.find((item) => item.id === selectedSessionId)?.terms?.find((item: any) => item.id === selectedTermId)?.name)}</p>
           <Button variant="secondary" onClick={handleBulkReview} loading={submitting}>Confirm Bulk Approval</Button>
         </div>
       </Modal>
       <Modal open={showBulkPublishModal} onClose={() => !submitting && setShowBulkPublishModal(false)} title="Publish Approved Class Results">
         <div className="grid gap-4">
           <p className="text-sm text-gray-700">Publishes reviewed and complete student results for the selected class. Results that are missing, incomplete, or not yet approved are excluded and listed after processing. This cannot be undone from this screen.</p>
-          <p className="rounded border p-3 text-sm">{classes.find((item) => item.id === selectedClassId)?.name || 'Class'} Â· {sessions.find((item) => item.id === selectedSessionId)?.name || 'Session'} Â· {displayTerm(sessions.find((item) => item.id === selectedSessionId)?.terms?.find((item: any) => item.id === selectedTermId)?.name)}</p>
+          <p className="rounded border p-3 text-sm">{classes.find((item) => item.id === selectedClassId)?.name || 'Class'} · {sessions.find((item) => item.id === selectedSessionId)?.name || 'Session'} · {displayTerm(sessions.find((item) => item.id === selectedSessionId)?.terms?.find((item: any) => item.id === selectedTermId)?.name)}</p>
           <Button variant="primary" onClick={handleBulkPublish} loading={submitting}>Confirm Class Publication</Button>
         </div>
       </Modal>
@@ -876,7 +876,7 @@ export default function ResultsPage() {
                 <div>
                   <p className="text-sm text-gray-500">Term Average</p>
                   <p className="font-semibold text-2xl text-primary-600">
-                    {selectedResult.term_average != null ? `${Number(selectedResult.term_average).toFixed(2)}%` : 'â€”'}
+                    {selectedResult.term_average != null ? `${Number(selectedResult.term_average).toFixed(2)}%` : '—'}
                   </p>
                 </div>
                 {isThirdTermResult(selectedResult) && (

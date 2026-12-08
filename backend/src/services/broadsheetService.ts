@@ -4,6 +4,7 @@ import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
 import { ensureTeacherAssignedToClass, ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
 import { calculateSubjectTotal } from '../utils/resultCalculations';
+import { getClassBroadsheetStatus } from '../utils/classBroadsheetState';
 import { getTeacherIdentities } from './classTeacherService';
 
 async function attachTeacherProfiles<T extends { teacher_id?: string }>(rows: T[]) {
@@ -104,23 +105,15 @@ export async function submitBroadsheet(
       throw new AppError('Failed to submit broadsheet', 500);
     }
 
-    await logAudit(teacherUserId, {
-      action: 'broadsheet_submitted',
-      entity_type: 'broadsheet',
-      entity_id: updated.id,
-      metadata: {
-        class_id: input.class_id,
-        subject_id: input.subject_id,
-        term_id: input.term_id,
-      },
-    });
-
-    await notifyAdmins(
-      'Broadsheet Submitted',
-      `A broadsheet has been submitted for review.`,
-      'success',
-      '/broadsheets'
-    );
+    if (!options.classTeacherSubmission) {
+      await logAudit(teacherUserId, {
+        action: 'broadsheet_submitted',
+        entity_type: 'broadsheet',
+        entity_id: updated.id,
+        metadata: { class_id: input.class_id, subject_id: input.subject_id, term_id: input.term_id },
+      });
+      await notifyAdmins('Broadsheet Submitted', 'A broadsheet has been submitted for review.', 'success', '/broadsheets');
+    }
 
     return updated;
   }
@@ -144,23 +137,15 @@ export async function submitBroadsheet(
     throw new AppError('Failed to submit broadsheet', 500);
   }
 
-  await logAudit(teacherUserId, {
-    action: 'broadsheet_submitted',
-    entity_type: 'broadsheet',
-    entity_id: created.id,
-    metadata: {
-      class_id: input.class_id,
-      subject_id: input.subject_id,
-      term_id: input.term_id,
-    },
-  });
-
-  await notifyAdmins(
-    'Broadsheet Submitted',
-    `A new broadsheet has been submitted for review.`,
-    'success',
-    '/broadsheets'
-  );
+  if (!options.classTeacherSubmission) {
+    await logAudit(teacherUserId, {
+      action: 'broadsheet_submitted',
+      entity_type: 'broadsheet',
+      entity_id: created.id,
+      metadata: { class_id: input.class_id, subject_id: input.subject_id, term_id: input.term_id },
+    });
+    await notifyAdmins('Broadsheet Submitted', 'A new broadsheet has been submitted for review.', 'success', '/broadsheets');
+  }
 
   return created;
 }
@@ -181,10 +166,37 @@ export async function submitClassBroadsheet(input: { class_id: string; session_i
     .select('subject_id').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
   if (subjectsError || !subjects?.length) throw new ValidationError('No active subjects are assigned to this class');
 
+  const submitted: string[] = [];
+  const failed: Array<{ subject_id: string; reason: string }> = [];
   for (const assignment of subjects) {
-    await submitBroadsheet({ ...input, subject_id: assignment.subject_id }, teacherId, teacherUserId, { allowIncomplete: true, classTeacherSubmission: true });
+    try {
+      await submitBroadsheet({ ...input, subject_id: assignment.subject_id }, teacherId, teacherUserId, { allowIncomplete: true, classTeacherSubmission: true });
+      submitted.push(assignment.subject_id);
+    } catch (error) {
+      failed.push({ subject_id: assignment.subject_id, reason: error instanceof Error ? error.message : 'Submission failed' });
+    }
   }
-  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, subjects_submitted: subjects.length };
+  const auditLogged = await logAudit(teacherUserId, {
+    action: 'class_broadsheet_submitted',
+    entity_type: 'class_broadsheet',
+    entity_id: input.class_id,
+    metadata: { session_id: input.session_id, term_id: input.term_id, submitted_subject_ids: submitted, failed_subjects: failed, outcome: failed.length ? 'partial' : 'submitted' },
+  });
+  let notificationError = false;
+  try {
+    await notifyAdmins(
+      failed.length ? 'Class Broadsheet Partially Submitted' : 'Complete Class Broadsheet Submitted',
+      failed.length
+        ? `The Class Teacher submitted ${submitted.length} of ${subjects.length} subject sheets. The complete class broadsheet is not ready for review.`
+        : `The Class Teacher submitted all ${subjects.length} subject sheets for review.`,
+      failed.length ? 'warning' : 'success',
+      '/broadsheets',
+    );
+  } catch (error) {
+    notificationError = true;
+    console.error('Class broadsheet submission notification failed:', error);
+  }
+  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, subjects_submitted: submitted.length, failed_subjects: failed, complete: failed.length === 0, audit_logged: auditLogged, notification_error: notificationError };
 }
 
 export async function returnBroadsheet(
@@ -305,29 +317,81 @@ export async function approveBroadsheet(
   return updated;
 }
 
-export async function approveClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, approvedBy: string) {
+async function loadPendingClassSubmission(input: { class_id: string; session_id: string; term_id: string }) {
+  const { data: term, error: termError } = await supabaseAdmin.from('terms').select('id, session_id')
+    .eq('id', input.term_id).eq('session_id', input.session_id).maybeSingle();
+  if (termError) throw new AppError('Failed to verify the class submission term', 500);
+  if (!term) throw new ValidationError('The selected term does not belong to this academic session');
   const { data: assigned, error: assignedError } = await supabaseAdmin.from('class_subject_assignments').select('subject_id')
     .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
   if (assignedError) throw new AppError('Failed to load class subjects for approval', 500);
   if (!assigned?.length) throw new ValidationError('No active subjects are assigned to this class');
-  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, subject_id, status')
+  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, subject_id, status, teacher_id')
     .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id);
   if (error) throw new AppError('Failed to load the complete class submission', 500);
-  const bySubject = new Map((sheets || []).map((sheet: any) => [sheet.subject_id, sheet]));
-  const missing = assigned.filter((item: any) => !bySubject.has(item.subject_id));
-  const notSubmitted = assigned.filter((item: any) => bySubject.get(item.subject_id)?.status !== 'submitted');
-  if (missing.length || notSubmitted.length) throw new ConflictError('Every subject in the complete class broadsheet must be submitted before approval');
-  for (const item of assigned) await approveBroadsheet(bySubject.get(item.subject_id).id, approvedBy);
-  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, approved_subjects: assigned.length };
+  const subjectIds = assigned.map((item: any) => item.subject_id);
+  if (getClassBroadsheetStatus(subjectIds, sheets || []) !== 'pending') {
+    throw new ConflictError('The complete class broadsheet must be submitted before it can be approved or returned');
+  }
+  return { subjectIds, sheets: sheets || [] };
+}
+
+async function notifyClassSubmissionTeachers(sheets: Array<{ teacher_id?: string }>, title: string, message: string, notificationType: 'success' | 'warning') {
+  const teacherIds = [...new Set(sheets.map((sheet) => sheet.teacher_id).filter((id): id is string => Boolean(id)))];
+  if (teacherIds.length === 0) return [] as string[];
+  const { data: teachers, error } = await supabaseAdmin.from('teachers').select('user_id').in('id', teacherIds);
+  if (error) return ['Unable to load notification recipients'];
+  const results = await Promise.allSettled((teachers || []).map((teacher: any) => createNotification({
+    user_id: teacher.user_id,
+    title,
+    message,
+    notification_type: notificationType,
+    link: '/broadsheets',
+  })));
+  return results.flatMap((result) => result.status === 'rejected' ? ['A teacher notification could not be delivered'] : []);
+}
+
+export async function approveClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, approvedBy: string) {
+  const { subjectIds, sheets } = await loadPendingClassSubmission(input);
+  const submittedIds = sheets.map((sheet: any) => sheet.id);
+  const { data: approved, error } = await supabaseAdmin.from('broadsheet_submissions').update({
+    status: 'approved',
+    approved_at: new Date().toISOString(),
+    approved_by: approvedBy,
+  }).eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id)
+    .eq('status', 'submitted').in('subject_id', subjectIds).select('id, subject_id, teacher_id');
+  if (error || !approved || approved.length !== subjectIds.length || submittedIds.length !== subjectIds.length) {
+    throw new ConflictError('The complete class broadsheet changed during approval. Refresh and try again.');
+  }
+  const auditLogged = await logAudit(approvedBy, {
+    action: 'class_broadsheet_approved',
+    entity_type: 'class_broadsheet',
+    entity_id: input.class_id,
+    metadata: { session_id: input.session_id, term_id: input.term_id, submission_ids: approved.map((sheet: any) => sheet.id), subject_ids: approved.map((sheet: any) => sheet.subject_id), outcome: 'approved' },
+  });
+  const notificationErrors = await notifyClassSubmissionTeachers(approved, 'Complete Class Broadsheet Approved', 'Your complete class broadsheet has been approved.', 'success');
+  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, status: 'approved', approved_subjects: approved.length, audit_logged: auditLogged, notification_errors: notificationErrors };
 }
 
 export async function returnClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, returnReason: string, returnedBy: string) {
-  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, status')
-    .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id);
-  if (error) throw new AppError('Failed to load the complete class submission', 500);
-  if (!sheets?.length || sheets.some((sheet: any) => sheet.status !== 'submitted')) throw new ConflictError('All broadsheets must be submitted before returning the complete class results');
-  for (const sheet of sheets) await returnBroadsheet(sheet.id, returnReason, returnedBy);
-  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, returned_subjects: sheets.length };
+  const { subjectIds } = await loadPendingClassSubmission(input);
+  const { data: returned, error } = await supabaseAdmin.from('broadsheet_submissions').update({
+    status: 'returned',
+    returned_at: new Date().toISOString(),
+    return_reason: returnReason,
+  }).eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id)
+    .eq('status', 'submitted').in('subject_id', subjectIds).select('id, subject_id, teacher_id');
+  if (error || !returned || returned.length !== subjectIds.length) {
+    throw new ConflictError('The complete class broadsheet changed while being returned. Refresh and try again.');
+  }
+  const auditLogged = await logAudit(returnedBy, {
+    action: 'class_broadsheet_returned',
+    entity_type: 'class_broadsheet',
+    entity_id: input.class_id,
+    metadata: { session_id: input.session_id, term_id: input.term_id, submission_ids: returned.map((sheet: any) => sheet.id), subject_ids: returned.map((sheet: any) => sheet.subject_id), reason: returnReason, outcome: 'returned' },
+  });
+  const notificationErrors = await notifyClassSubmissionTeachers(returned, 'Complete Class Broadsheet Returned', `Your complete class broadsheet was returned: ${returnReason}`, 'warning');
+  return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, status: 'returned', returned_subjects: returned.length, audit_logged: auditLogged, notification_errors: notificationErrors };
 }
 
 export async function getBroadsheets(filters?: {

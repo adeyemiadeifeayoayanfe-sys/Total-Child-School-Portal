@@ -4,7 +4,7 @@ import { authenticate, authorizeAdmin, authorizeTeacher } from '../middleware/au
 import { validate } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
 import { submitBroadsheetSchema, submitClassBroadsheetSchema, classBroadsheetActionSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
-import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, returnBroadsheet, approveBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
+import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
 import { getTeacherRecordForUser } from '../services/accessService';
 import { getTeacherAssignments } from '../services/teacherService';
 
@@ -178,19 +178,7 @@ router.post('/return-class', authenticate, authorizeAdmin, validate(classBroadsh
  * Return broadsheet to teacher (Admin)
  */
 router.post('/:id/return', authenticate, authorizeAdmin, validate(returnBroadsheetSchema), async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const broadsheet = await returnBroadsheet(
-      req.params.id,
-      req.body.return_reason,
-      req.authUserId!
-    );
-    res.json({
-      success: true,
-      data: broadsheet,
-    });
-  } catch (error) {
-    next(error);
-  }
+  next(new AppError('Individual subject broadsheets cannot be returned separately. Use the complete class broadsheet action.', 409));
 });
 
 /**
@@ -198,15 +186,7 @@ router.post('/:id/return', authenticate, authorizeAdmin, validate(returnBroadshe
  * Approve broadsheet (Admin)
  */
 router.post('/:id/approve', authenticate, authorizeAdmin, async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const broadsheet = await approveBroadsheet(req.params.id, req.authUserId!);
-    res.json({
-      success: true,
-      data: broadsheet,
-    });
-  } catch (error) {
-    next(error);
-  }
+  next(new AppError('Individual subject broadsheets cannot be approved separately. Approve the complete class broadsheet.', 409));
 });
 
 /**
