@@ -78,6 +78,9 @@ test('report card HTML uses configured average grade, dates, photo, and third-te
   assert.match(html, /photo\.jpg/);
   assert.match(html, /object-fit:contain/);
   assert.match(html, /Alexandria/);
+  assert.match(html, /body\{font-family:Arial,sans-serif;font-size:10\.5px/);
+  assert.match(html, /\.head h1\{font-size:18px/);
+  assert.match(html, /\.info tr:nth-child\(3\) td:not\(\.label\)\{font-size:15px/);
 });
 
 test('first- and second-term report cards keep the position value blank', () => {
@@ -100,7 +103,7 @@ test('unset school-wide dates remain blank instead of using academic-term dates'
 test('individual and class exports share the same report-card page renderer', () => {
   const single = reportCardsDocument([report], rules);
   const group = reportCardsDocument([report, { ...report, student: { ...report.student, first_name: 'Beatrice' } }], rules);
-  assert.match(single, /@page\{size:A4 portrait/);
+  assert.match(single, /@page\{size:A4 portrait;margin:20mm 8mm 8mm\}/);
   assert.equal((group.match(/class="report-card"/g) || []).length, 2);
   assert.equal((group.match(/PROGRESS REPORT SHEET/g) || []).length, 2);
 });

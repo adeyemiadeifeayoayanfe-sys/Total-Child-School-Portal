@@ -336,32 +336,33 @@ export function reportCardsDocument(
 <head>
   <title>${escapeHtml(title)}</title>
   <style>
-    @page{size:A4 portrait;margin:12mm 8mm 8mm}
+    @page{size:A4 portrait;margin:20mm 8mm 8mm}
     *{box-sizing:border-box}
-    body{font-family:Arial,sans-serif;font-size:9.5px;line-height:1.2;color:#000;margin:0}
+    body{font-family:Arial,sans-serif;font-size:10.5px;line-height:1.25;color:#000;margin:0}
     .report-card{break-after:page;page-break-after:always}
     .report-card:last-child{break-after:auto;page-break-after:auto}
     .sample{text-align:center;font-weight:bold;margin-bottom:4px}
-    .head{display:grid;grid-template-columns:96px minmax(0,1fr) 82px;align-items:center;text-align:center;margin:4px 0 9px;gap:8px}
-    .logo-box{width:96px;height:88px;display:flex;align-items:center;justify-content:center}
-    .logo-box img{max-width:88px;max-height:84px;width:auto;height:auto;object-fit:contain}
+    .head{display:grid;grid-template-columns:104px minmax(0,1fr) 82px;align-items:center;text-align:center;margin:4px 0 9px;gap:8px}
+    .logo-box{width:104px;height:92px;display:flex;align-items:center;justify-content:center}
+    .logo-box img{max-width:96px;max-height:88px;width:auto;height:auto;object-fit:contain}
     .head>div:nth-child(2){min-width:0}
     .photo{width:82px;height:88px;border:1px solid #000;display:flex;align-items:center;justify-content:center}
     .photo img{max-height:86px;max-width:80px;object-fit:contain}
     .head h1,.head h2,.head p{margin:2px 0}
-    .head h1{font-size:15px;overflow-wrap:anywhere}
-    .head h2{font-size:12px}
+    .head h1{font-size:18px;line-height:1.15;overflow-wrap:anywhere}
+    .head h1+h1{font-size:16px}
+    .head h2{font-size:13px}
     table{width:100%;border-collapse:collapse}
     td,th{border:1px solid #000;padding:3px;text-align:center;vertical-align:middle;background:#fff;color:#000}
     th{font-weight:bold}
     .left{text-align:left;font-weight:bold}
-    .section{text-align:center;font-weight:bold;margin:8px 0 4px;padding:3px;background:#eee;border:1px solid #000}
+    .section{text-align:center;font-size:11px;font-weight:bold;margin:8px 0 4px;padding:4px;background:#eee;border:1px solid #000}
     .info td{min-height:17px}
     .info .label{font-weight:bold;text-align:left}
-    .info tr:nth-child(3) td:not(.label){font-size:12px;font-weight:bold;overflow-wrap:anywhere}
+    .info tr:nth-child(3) td:not(.label){font-size:15px;line-height:1.2;font-weight:bold;overflow-wrap:anywhere}
     .cognitive{table-layout:fixed}
-    .cognitive th{height:30px;padding:4px 2px}
-    .cognitive td{min-height:22px;padding:4px 3px;overflow-wrap:anywhere}
+    .cognitive th{height:32px;padding:5px 3px}
+    .cognitive td{min-height:25px;padding:5px 4px;overflow-wrap:anywhere}
     .cognitive .subject-name{width:25%;overflow-wrap:break-word}
     .cognitive .remark{text-align:left;white-space:normal;overflow-wrap:anywhere}
     .overall td{font-weight:bold}
