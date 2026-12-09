@@ -148,9 +148,17 @@ export default function ScoreReviewPage() {
   };
 
   const submitCorrection = async () => {
-    if (!correction || !reason.trim()) { showToast('error', 'Enter a meaningful correction reason'); return; }
+    if (!correction) return;
+    if (reason.trim().length < 5) { showToast('error', 'Enter a correction reason with at least 5 characters'); return; }
+    if (!value.trim()) { showToast('error', 'Enter a score; leave no blank correction'); return; }
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue)) { showToast('error', 'Enter a valid score'); return; }
+    const maximum = field === 'examination' ? 40 : 20;
+    if (numericValue < 0 || numericValue > maximum) { showToast('error', `Score must be between 0 and ${maximum}`); return; }
+    if (!correction.score.updated_at || Number.isNaN(Date.parse(correction.score.updated_at))) {
+      showToast('error', 'The saved score has no valid update timestamp. Refresh the broadsheet and try again.');
+      return;
+    }
     setSaving(true);
     const correctionPath = !isSuperAdmin && broadsheet?.broadsheet?.approval_revoked_at
       ? 'revoked-broadsheet-correction'
@@ -163,7 +171,11 @@ export default function ScoreReviewPage() {
       setCorrection(null);
       if (selectedRow) await loadBroadsheet(selectedRow);
       await fetchOverview();
-    } else showToast('error', result.error || 'Unable to correct score');
+    } else {
+      const details = (result as any).details as Array<{ field?: string; message?: string }> | undefined;
+      const detailMessage = details?.map((item) => [item.field, item.message].filter(Boolean).join(': ')).filter(Boolean).join('; ');
+      showToast('error', detailMessage || result.error || 'Unable to correct score');
+    }
     setSaving(false);
   };
 
