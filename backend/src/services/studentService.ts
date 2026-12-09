@@ -164,6 +164,41 @@ export async function archiveStudent(studentId: string, archivedBy: string) {
   return student;
 }
 
+export async function removeArchivedStudentFromSessionRoster(studentId: string, sessionId: string, removedBy: string) {
+  const { data: student, error: studentError } = await supabaseAdmin.from('students')
+    .select('id, status, current_class_id').eq('id', studentId).maybeSingle();
+  if (studentError) throw new AppError('Unable to verify the student before roster removal', 500);
+  if (!student) throw new NotFoundError('Student not found');
+  if (student.status !== 'archived') throw new ConflictError('Only archived students can be removed from an active roster');
+
+  const { data: session, error: sessionError } = await supabaseAdmin.from('academic_sessions')
+    .select('id, is_current').eq('id', sessionId).maybeSingle();
+  if (sessionError) throw new AppError('Unable to verify the selected academic session', 500);
+  if (!session?.is_current) throw new ConflictError('Roster removal is available only for the current academic session');
+
+  const { data: enrollment, error: enrollmentError } = await supabaseAdmin.from('enrollments')
+    .select('id, class_id').eq('student_id', studentId).eq('session_id', sessionId).is('unenrolled_at', null).maybeSingle();
+  if (enrollmentError) throw new AppError('Unable to load the active student enrollment', 500);
+  if (!enrollment) throw new ConflictError('This student is not on the active roster for the current academic session');
+
+  const removedAt = new Date().toISOString();
+  const { data: updated, error: updateError } = await supabaseAdmin.from('enrollments')
+    .update({ unenrolled_at: removedAt }).eq('id', enrollment.id).is('unenrolled_at', null).select('id').maybeSingle();
+  if (updateError) throw new AppError('Unable to remove the archived student from the active roster', 500);
+  if (!updated) throw new ConflictError('The student roster changed while removal was in progress. Refresh and retry.');
+
+  const auditLogged = await logAudit(removedBy, {
+    action: 'archived_student_removed_from_current_roster',
+    entity_type: 'enrollment',
+    entity_id: enrollment.id,
+    old_value: { unenrolled_at: null },
+    new_value: { unenrolled_at: removedAt },
+    metadata: { student_id: studentId, class_id: enrollment.class_id, session_id: sessionId },
+  });
+
+  return { enrollment_id: enrollment.id, class_id: enrollment.class_id, session_id: sessionId, removed_at: removedAt, audit_logged: auditLogged };
+}
+
 export async function assignStudentToClass(
   studentId: string,
   classId: string,

@@ -8,6 +8,7 @@ import {
   createStudentSchema,
   updateStudentSchema,
   assignStudentToClassSchema,
+  removeArchivedStudentFromRosterSchema,
   assignParentToStudentSchema,
   assignParentByAdmissionNumbersSchema,
 } from '../validators/student';
@@ -16,6 +17,7 @@ import {
   createStudent,
   updateStudent,
   archiveStudent,
+  removeArchivedStudentFromSessionRoster,
   assignStudentToClass,
   assignParentToStudent,
   assignParentToStudentsByAdmissionNumbers,
@@ -176,6 +178,21 @@ router.post(
         success: true,
         data: student,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+router.post(
+  '/:id/remove-from-roster',
+  authenticate,
+  authorizeAdmin,
+  validate(removeArchivedStudentFromRosterSchema),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = await removeArchivedStudentFromSessionRoster(req.params.id, req.body.session_id, req.authUserId!);
+      res.json({ success: true, data: result });
     } catch (error) {
       next(error);
     }

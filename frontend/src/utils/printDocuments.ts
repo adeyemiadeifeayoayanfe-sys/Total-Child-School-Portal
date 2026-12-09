@@ -384,6 +384,22 @@ export function reportCardsDocument(
 </html>`;
 }
 
+export function paginateBroadsheetStudents<T>(students: T[], rowsPerPage: number): T[][] {
+  const maxPageSize = Math.max(1, Math.floor(rowsPerPage));
+  if (!students.length) return [[]];
+  const pageCount = Math.ceil(students.length / maxPageSize);
+  const basePageSize = Math.floor(students.length / pageCount);
+  const extraRows = students.length % pageCount;
+  const pages: T[][] = [];
+  let offset = 0;
+  for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
+    const pageSize = basePageSize + (pageIndex < extraRows ? 1 : 0);
+    pages.push(students.slice(offset, offset + pageSize));
+    offset += pageSize;
+  }
+  return pages;
+}
+
 export function broadsheetDocument(data: any, prototype = false): string {
   const sample = prototype
     ? '<div class="sample">SAMPLE / PROTOTYPE - NOT A SCHOOL RECORD</div>'
@@ -406,19 +422,33 @@ export function broadsheetDocument(data: any, prototype = false): string {
     const pageHeader = (title: string) => `${sample}<div class="head">${schoolSettings.school_logo ? `<img class="school-logo" src="${escapeHtml(schoolSettings.school_logo)}" alt="School logo">` : ''}<div><h1>${escapeHtml(schoolSettings.organization_name || '')}</h1><h2>${escapeHtml(schoolSettings.school_name || '')}</h2><p>${escapeHtml(schoolSettings.school_address || '')}</p><p>${escapeHtml(schoolSettings.school_section || '')}</p><strong>${title}</strong></div></div><div class="context"><span>Class: <strong>${escapeHtml(data.class?.name || '')}</strong></span><span>Session: <strong>${escapeHtml(data.session?.name || '')}</strong></span><span>Term: <strong>${escapeHtml(displayAcademicTerm(data.term?.name))}</strong></span></div>`;
     const identityHeaders = '<th rowspan="2">S/N</th><th rowspan="2">NAME OF PUPILS</th><th rowspan="2">ADMISSION NO.</th>';
     const identityCells = (item: any, index: number) => `<td>${index + 1}</td><td class="name">${escapeHtml(formatStudentName(item.student))}</td><td>${escapeHtml(item.student?.admission_number || '')}</td>`;
-    const pages = subjectPages.map((pageSubjects, pageIndex) => {
+    const studentPages = paginateBroadsheetStudents(students, 15);
+    const studentPageOffsets: number[] = [];
+    let studentOffset = 0;
+    studentPages.forEach((pageStudents) => {
+      studentPageOffsets.push(studentOffset);
+      studentOffset += pageStudents.length;
+    });
+    const pages = subjectPages.flatMap((pageSubjects, pageIndex) => studentPages.map((pageStudents, studentPageIndex) => {
       const subjectHeaders = pageSubjects.map((subject: any) => `<th class="group" colspan="6">${escapeHtml(subject.name || 'SUBJECT')}</th>`).join('');
       const assessmentHeaders = pageSubjects.map(() => '<th>1st Test</th><th>2nd Test</th><th>3rd Test</th><th>Exam</th><th>Total</th><th>%</th>').join('');
-      const rows = students.map((item: any, index: number) => {
+      const firstStudentIndex = studentPageOffsets[studentPageIndex];
+      const rows = pageStudents.map((item: any, pageRowIndex: number) => {
+        const index = firstStudentIndex + pageRowIndex;
         const subjectCells = pageSubjects.map((subject: any) => {
           const saved = item.scores?.[subject.id];
           return `<td>${score(saved?.test1)}</td><td>${score(saved?.test2)}</td><td>${score(saved?.test3)}</td><td>${score(saved?.examination)}</td><td>${score(saved?.total)}</td><td>${score(saved?.percentage)}</td>`;
         }).join('');
         return `<tr>${identityCells(item, index)}${subjectCells}</tr>`;
       }).join('');
-      return `<section class="horizontal-page">${pageHeader(`FULL CLASS BROADSHEET — SUBJECTS ${pageIndex * 3 + 1}-${pageIndex * 3 + pageSubjects.length}`)}<table class="matrix"><colgroup><col class="serial"><col class="student"><col class="admission">${pageSubjects.map(() => '<col span="6" class="score-column">').join('')}</colgroup><thead><tr>${identityHeaders}${subjectHeaders}</tr><tr>${assessmentHeaders}</tr></thead><tbody>${rows}</tbody></table></section>`;
-    }).join('');
-    const summaryRows = students.map((item: any, index: number) => {
+      const firstNumber = firstStudentIndex + 1;
+      const lastNumber = firstStudentIndex + pageStudents.length;
+      return `<section class="horizontal-page">${pageHeader(`FULL CLASS BROADSHEET — SUBJECTS ${pageIndex * 3 + 1}-${pageIndex * 3 + pageSubjects.length} · STUDENTS ${firstNumber}-${lastNumber}`)}<table class="matrix"><colgroup><col class="serial"><col class="student"><col class="admission">${pageSubjects.map(() => '<col class="score-column">'.repeat(6)).join('')}</colgroup><thead><tr>${identityHeaders}${subjectHeaders}</tr><tr>${assessmentHeaders}</tr></thead><tbody>${rows}</tbody></table></section>`;
+    })).join('');
+    const summaryPages = studentPages.map((pageStudents, pageIndex) => {
+      const firstStudentIndex = studentPageOffsets[pageIndex];
+      const summaryRows = pageStudents.map((item: any, pageRowIndex: number) => {
+        const index = firstStudentIndex + pageRowIndex;
         const savedScores = subjects.map(
           (subject: any) => item.scores?.[subject.id]
         );
@@ -490,38 +520,50 @@ export function broadsheetDocument(data: any, prototype = false): string {
 
         return `<tr>${identityCells(item, index)}<td>${score(thirdTestTotal)}</td><td>${score(totalTest)}</td><td>${score(examTotal)}</td><td>${score(grandTotal)}</td><td>${average == null ? '' : Number(average).toFixed(2)}</td>${isThirdTerm ? `<td>${score(item.result?.term_position)}</td>` : ''}<td class="comment">${escapeHtml(item.teacher_comment || '')}</td></tr>`;
       }).join('');
-    const summaryColumnCount = isThirdTerm ? 7 : 6;
+      const summaryColumnCount = isThirdTerm ? 7 : 6;
+      const summaryColumns = `<col style="width:15mm"><col style="width:18mm"><col style="width:15mm"><col style="width:18mm"><col style="width:18mm">${isThirdTerm ? '<col style="width:17mm">' : ''}<col class="comment-column">`;
+      const firstNumber = firstStudentIndex + 1;
+      const lastNumber = firstStudentIndex + pageStudents.length;
+      return `<section class="horizontal-page">${pageHeader(`FULL CLASS BROADSHEET — FINAL SUMMARY · STUDENTS ${firstNumber}-${lastNumber}`)}<table class="matrix summary-matrix"><colgroup><col class="serial"><col class="student"><col class="admission">${summaryColumns}</colgroup><thead><tr>${identityHeaders}<th colspan="${summaryColumnCount}">FINAL RESULT</th></tr><tr><th>3rd Test</th><th>Total Test</th><th>Exam</th><th>Total</th><th>Overall %</th>${isThirdTerm ? '<th>Position</th>' : ''}<th>Teacher's Comment</th></tr></thead><tbody>${summaryRows}</tbody></table></section>`;
+    }).join('');
 
     return `<!doctype html>
 <html>
 <head>
   <title>Full Class Broadsheet</title>
   <style>
-    @page{size:A3 landscape;margin:8mm}
+    @page{size:A4 landscape;margin:8mm}
     *{box-sizing:border-box}
-    body{font-family:Arial,sans-serif;font-size:8px;color:#000;margin:0}
-    .sample{text-align:center;font-weight:bold;margin-bottom:4px}
-    .horizontal-page{break-after:page;page-break-after:always;width:100%}
+    html,body{width:100%;height:100%;margin:0}
+    body{font-family:Arial,sans-serif;font-size:11px;color:#000}
+    .sample{text-align:center;font-weight:bold;font-size:10px;margin:0 0 2mm}
+    .horizontal-page{break-after:page;page-break-after:always;width:100%;height:194mm;min-height:194mm;display:flex;flex-direction:column;overflow:hidden}
     .horizontal-page:last-child{break-after:auto;page-break-after:auto}
-    .head{display:flex;align-items:center;justify-content:center;gap:10px;text-align:center;margin-bottom:4px}.school-logo{width:18mm;height:18mm;object-fit:contain}
-    .head h1,.head p{margin:1px}
-    .head h1{font-size:13px}.head h2{font-size:11px;margin:1px}
-    .context{display:flex;justify-content:space-between;border:1px solid #000;padding:4px;margin-bottom:5px}
-    .matrix{width:100%;border-collapse:collapse;table-layout:fixed}
-    th,td{border:1px solid #000;padding:2px;text-align:center;white-space:nowrap;background:#fff}
-    th{font-weight:bold}
-    .name{text-align:left;font-weight:bold;white-space:normal}
-    .serial{width:8mm}.student{width:50mm}.admission{width:25mm}.score-column{width:auto}
-    .comment{text-align:left;white-space:normal}
+    .head{display:flex;align-items:center;justify-content:center;gap:5mm;text-align:center;margin-bottom:2mm;flex:0 0 auto;min-height:22mm}.school-logo{width:21mm;height:21mm;object-fit:contain}
+    .head h1,.head h2,.head p{margin:1px}
+    .head h1{font-size:19px;font-weight:800}.head h2{font-size:16px;margin:1px;font-weight:700}.head p{font-size:10px;line-height:1.2}
+    .head strong{display:block;font-size:14px;margin-top:1mm}
+    .context{display:flex;justify-content:space-between;gap:4mm;border:1.4px solid #000;padding:2mm 3mm;margin-bottom:2mm;font-size:10px;flex:0 0 auto}
+    .matrix{width:100%;height:100%;flex:1 1 auto;border-collapse:collapse;table-layout:fixed;break-inside:auto;page-break-inside:auto}
+    th,td{border:1.2px solid #000;padding:1.2mm;text-align:center;white-space:nowrap;background:#fff;font-size:11px;line-height:1.2}
+    th{font-weight:700;font-size:11px}
     .matrix thead{display:table-header-group}
-    tr{break-inside:avoid}
-    .group{font-size:8px}
-    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+    .matrix tbody{display:table-row-group}
+    .matrix tbody tr{height:10mm;break-inside:avoid;page-break-inside:avoid}
+    .name{text-align:left;font-weight:700;white-space:normal;font-size:12px}
+    .serial{width:8mm}.student{width:47mm}.admission{width:24mm}.score-column{width:11mm}
+    .comment{text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.15}
+    .comment-column{width:auto}
+    .matrix thead{display:table-header-group}
+    tr{break-inside:avoid;page-break-inside:avoid}
+    .group{font-size:12px;font-weight:700;white-space:normal}
+    .summary-matrix td:last-child{white-space:normal;overflow-wrap:anywhere}
+    @media print{html,body{height:auto}.horizontal-page{break-inside:avoid-page;page-break-inside:avoid}.matrix{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style>
 </head>
 <body>
   ${pages}
-  <section class="horizontal-page">${pageHeader('FULL CLASS BROADSHEET — FINAL SUMMARY')}<table class="matrix"><colgroup><col class="serial"><col class="student"><col class="admission"><col span="${summaryColumnCount}"></colgroup><thead><tr>${identityHeaders}<th colspan="${summaryColumnCount}">FINAL RESULT</th></tr><tr><th>3rd Test</th><th>Total Test</th><th>Exam</th><th>Total</th><th>Overall %</th>${isThirdTerm ? '<th>Position</th>' : ''}<th>Teacher's Comment</th></tr></thead><tbody>${summaryRows}</tbody></table></section>
+  ${summaryPages}
 </body>
 </html>`;
   }
@@ -554,20 +596,20 @@ export function broadsheetDocument(data: any, prototype = false): string {
   <style>
     @page{size:A3 landscape;margin:8mm}
     *{box-sizing:border-box}
-    body{font-family:Arial,sans-serif;font-size:9px;color:#000;margin:0}
+    body{font-family:Arial,sans-serif;font-size:11px;color:#000;margin:0}
     .sample{text-align:center;font-weight:bold;margin-bottom:4px}
     .head{text-align:center;margin-bottom:5px}
     .head h1,.head p{margin:1px}
-    .head h1{font-size:13px}
-    .context{display:flex;justify-content:space-between;border:1px solid #000;padding:3px;margin-bottom:5px}
+    .head h1{font-size:17px;font-weight:bold}
+    .context{display:flex;justify-content:space-between;border:1px solid #000;padding:5px;margin-bottom:6px;font-size:11px}
     .wrap{overflow:visible}
     table{width:100%;border-collapse:collapse;table-layout:auto}
-    th,td{border:1px solid #000;padding:2px;text-align:center;white-space:nowrap}
+    th,td{border:1px solid #000;padding:4px;text-align:center;white-space:nowrap;font-size:11px}
     th{font-weight:bold;background:#fff}
-    .name{text-align:left;min-width:145px;font-weight:bold}
+    .name{text-align:left;min-width:145px;font-weight:bold;font-size:12px}
     thead{display:table-header-group}
     tr{break-inside:avoid}
-    .group{font-size:9px}
+    .group{font-size:12px;font-weight:bold}
     @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style>
 </head>

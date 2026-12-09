@@ -34,6 +34,8 @@ export default function StudentsPage() {
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
 
   const [showArchiveDialog, setShowArchiveDialog] = useState(false);
+  const [showRosterRemovalDialog, setShowRosterRemovalDialog] = useState(false);
+  const [rosterRemovalSession, setRosterRemovalSession] = useState<{ id: string; name: string } | null>(null);
 
   const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedSessionId, setSelectedSessionId] = useState('');
@@ -311,6 +313,36 @@ export default function StudentsPage() {
     }
   };
 
+  const openArchivedRosterRemoval = async (student: Student) => {
+    setSelectedStudent(student);
+    const result = await call('/sessions/current-term');
+    const term = result.success ? result.data as any : null;
+    if (!term?.session_id) {
+      showToast('error', result.error || 'Unable to identify the current academic session');
+      return;
+    }
+    setRosterRemovalSession({ id: term.session_id, name: term.session?.name || term.academic_session?.name || 'current academic session' });
+    setShowRosterRemovalDialog(true);
+  };
+
+  const handleRemoveArchivedFromRoster = async () => {
+    if (!selectedStudent || selectedStudent.status !== 'archived' || !rosterRemovalSession) return;
+    setSubmitting(true);
+    const result = await call(`/students/${selectedStudent.id}/remove-from-roster`, {
+      method: 'POST',
+      body: { session_id: rosterRemovalSession.id },
+    });
+    if (result.success) {
+      showToast('success', result.data?.audit_logged === false
+        ? 'Student removed from the current session roster, but audit logging could not be confirmed.'
+        : 'Archived student removed from the current session roster. Existing scores and records were preserved.');
+      setShowRosterRemovalDialog(false);
+      setRosterRemovalSession(null);
+      await fetchStudents();
+    } else showToast('error', result.error || 'Unable to remove student from the active roster');
+    setSubmitting(false);
+  };
+
   const resetForm = () => {
     setFormData({
       admission_number: '',
@@ -424,6 +456,9 @@ export default function StudentsPage() {
           >
             Archive
           </Button>
+          {student.status === 'archived' && <Button variant="danger" size="sm" onClick={() => openArchivedRosterRemoval(student)}>
+            Remove from Active Roster
+          </Button>}
         </div>
       ),
     },
@@ -989,6 +1024,15 @@ export default function StudentsPage() {
         title="Archive Student"
         message={`Are you sure you want to archive ${selectedStudent?.first_name} ${selectedStudent?.last_name}? This will remove them from active rosters.`}
         confirmText="Archive"
+        danger
+      />
+      <ConfirmDialog
+        open={showRosterRemovalDialog}
+        onClose={() => { if (!submitting) { setShowRosterRemovalDialog(false); setRosterRemovalSession(null); } }}
+        onConfirm={handleRemoveArchivedFromRoster}
+        title="Remove Archived Student from Current Roster"
+        message={`Remove ${selectedStudent ? formatStudentName(selectedStudent) : 'this student'} from ${rosterRemovalSession?.name || 'the current academic session'}? This ends the active enrollment for the whole session (all its terms), but preserves scores and historical records.`}
+        confirmText="Remove from Roster"
         danger
       />
     </div>

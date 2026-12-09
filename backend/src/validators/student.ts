@@ -36,6 +36,10 @@ export const assignStudentToClassSchema = z.object({
   session_id: z.string().uuid('Invalid session ID'),
 });
 
+export const removeArchivedStudentFromRosterSchema = z.object({
+  session_id: z.string().uuid('Invalid academic session ID'),
+});
+
 export const assignParentToStudentSchema = z.object({
   parent_id: z.string().uuid('Invalid parent ID'),
   student_id: z.string().uuid('Invalid student ID'),
