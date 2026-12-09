@@ -4,7 +4,7 @@ import { logAudit } from '../utils/auditLogger';
 import { createNotification, notifyAdmins } from '../utils/notifications';
 import { ensureTeacherAssignedToClass, ensureTeacherAssignedToSubject, getTeacherRecordForUser } from './accessService';
 import { calculateSubjectTotal } from '../utils/resultCalculations';
-import { getClassBroadsheetStatus, planClassSubmissionRetry, planClassBroadsheetActions, getUnapprovedSubjectIds } from '../utils/classBroadsheetState';
+import { getClassBroadsheetStatus, planClassSubmissionRetry, planClassBroadsheetActions, planRevokedClassResubmission, getUnapprovedSubjectIds } from '../utils/classBroadsheetState';
 import { getTeacherIdentities } from './classTeacherService';
 import { buildApprovalRevocationUpdate, canRevokeBroadsheetApproval } from '../utils/broadsheetRevocation';
 
@@ -531,6 +531,94 @@ export async function revokeClassBroadsheetApproval(
   };
 }
 
+export async function resubmitRevokedClassBroadsheet(
+  input: { class_id: string; session_id: string; term_id: string },
+  submittedBy: string,
+) {
+  const { assigned, subjectIds, sheets, studentIds, scores } = await loadClassSubmissionContext(input);
+  if (!sheets.some((sheet: any) => Boolean(sheet.approval_revoked_at))) {
+    throw new ConflictError('This class broadsheet has not had its approval revoked');
+  }
+
+  const subjects = (assigned as any[]).map((item) => ({
+    subject_id: item.subject_id,
+    subject_name: item.subject?.name || item.subject_id,
+  }));
+  const plan = planRevokedClassResubmission(subjects, sheets, studentIds, scores);
+  const newlySubmitted: Array<{ subject_id: string; subject_name: string; submission_id: string }> = [];
+  const failed: Array<{ subject_id: string; subject_name: string; reason: string }> = [];
+
+  for (const candidate of plan.candidates) {
+    const { data: updated, error } = await supabaseAdmin.from('broadsheet_submissions')
+      .update({
+        status: 'submitted',
+        submitted_at: new Date().toISOString(),
+        returned_at: null,
+        return_reason: null,
+        approved_at: null,
+        approved_by: null,
+      })
+      .eq('id', candidate.submission_id)
+      .eq('status', 'returned')
+      .not('approval_revoked_at', 'is', null)
+      .select('id')
+      .maybeSingle();
+
+    if (error || !updated) {
+      failed.push({
+        subject_id: candidate.subject_id,
+        subject_name: candidate.subject_name,
+        reason: error ? 'Unable to resubmit this subject due to a database error' : 'The subject changed concurrently; refresh and retry',
+      });
+      continue;
+    }
+    newlySubmitted.push({ ...candidate, submission_id: updated.id });
+  }
+
+  const finalStatuses = new Map(sheets.map((sheet: any) => [sheet.subject_id, sheet.status]));
+  newlySubmitted.forEach((item) => finalStatuses.set(item.subject_id, 'submitted'));
+  const classStatus = getClassBroadsheetStatus(subjectIds, subjectIds.map((subject_id) => ({
+    subject_id,
+    status: finalStatuses.get(subject_id) || 'missing',
+  })));
+  const auditLogged = await logAudit(submittedBy, {
+    action: 'revoked_class_broadsheet_resubmitted',
+    entity_type: 'class_broadsheet',
+    entity_id: input.class_id,
+    old_value: { submissions: sheets.map((sheet: any) => ({ id: sheet.id, subject_id: sheet.subject_id, status: sheet.status, submitted_at: sheet.submitted_at })) },
+    new_value: { submitted_subject_ids: newlySubmitted.map((item) => item.subject_id), class_status: classStatus },
+    metadata: {
+      session_id: input.session_id,
+      term_id: input.term_id,
+      submitted: newlySubmitted,
+      already_submitted: plan.alreadySubmitted,
+      already_approved: plan.alreadyApproved,
+      excluded: plan.excluded,
+      failed,
+      outcome: failed.length ? 'partial' : 'resubmitted',
+    },
+  });
+  await notifyAdmins(
+    'Corrected Class Broadsheet Resubmitted',
+    `An Admin resubmitted ${newlySubmitted.length} corrected subject sheet(s) for class-wide review.`,
+    failed.length ? 'warning' : 'success',
+    '/broadsheets',
+  );
+
+  return {
+    class_id: input.class_id,
+    session_id: input.session_id,
+    term_id: input.term_id,
+    class_status: classStatus,
+    newly_submitted: newlySubmitted,
+    already_submitted: plan.alreadySubmitted,
+    already_approved: plan.alreadyApproved,
+    excluded: plan.excluded,
+    failed,
+    audit_logged: auditLogged,
+  };
+}
+
 export async function returnClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, returnReason: string, returnedBy: string) {
   const { assigned, subjectIds, sheets, studentIds, scores } = await loadClassSubmissionContext(input, false);
   const subjects = (assigned as any[]).map((item) => ({ subject_id: item.subject_id, subject_name: item.subject?.name || item.subject_id }));
@@ -688,6 +776,7 @@ export async function getClassBroadsheetReviews() {
       subject_name: item.subject?.name || item.subject_id,
     }));
     const plan = planClassBroadsheetActions(subjectDefinitions, group.sheets, studentIds, scores || []);
+    const resubmissionPlan = planRevokedClassResubmission(subjectDefinitions, group.sheets, studentIds, scores || []);
     const approvalReasons = new Map(plan.approvalExcluded.map((item) => [item.subject_id, item.reason]));
     const approvalCandidateIds = new Set(plan.approvalCandidates.map((item) => item.subject_id));
     const returnCandidateIds = new Set(plan.returnCandidates.map((item) => item.subject_id));
@@ -711,6 +800,9 @@ export async function getClassBroadsheetReviews() {
       can_reapprove_revoked: subjects.some((subject: any) => Boolean(subject.submission?.approval_revoked_at)),
       can_return: subjects.some((subject: any) => subject.can_return),
       can_revoke_approval: subjects.some((subject: any) => subject.status === 'approved'),
+      can_resubmit_revoked: resubmissionPlan.candidates.length > 0,
+      resubmittable_count: resubmissionPlan.candidates.length,
+      resubmission_excluded: resubmissionPlan.excluded,
       eligible_approval_count: plan.approvalCandidates.length,
       eligible_return_count: plan.returnCandidates.length,
       already_approved_count: plan.alreadyApproved.length,

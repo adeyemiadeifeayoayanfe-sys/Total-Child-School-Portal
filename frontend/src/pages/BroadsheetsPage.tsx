@@ -33,6 +33,8 @@ export default function BroadsheetsPage() {
   const [teacherAcademicContext, setTeacherAcademicContext] = useState<{ sessionId: string; termId: string } | null>(null);
   const [classApprovalRow, setClassApprovalRow] = useState<any>(null);
   const [classApprovalReport, setClassApprovalReport] = useState<any>(null);
+  const [classResubmissionRow, setClassResubmissionRow] = useState<any>(null);
+  const [classResubmissionReport, setClassResubmissionReport] = useState<any>(null);
   const [showSubjectsModal, setShowSubjectsModal] = useState(false);
   const [selectedClassReviewRow, setSelectedClassReviewRow] = useState<any>(null);
   const [classSubmissionReport, setClassSubmissionReport] = useState<any>(null);
@@ -159,6 +161,22 @@ export default function BroadsheetsPage() {
       showToast(auditOk ? 'success' : 'error', `${result.data.approved_subjects?.length || 0} submitted subject(s) approved; ${result.data.excluded?.length || 0} excluded; ${result.data.failed?.length || 0} failed.${auditOk ? '' : ' One or more audit entries failed.'}`);
       await fetchBroadsheets();
     } else showToast('error', result.error || 'Failed to approve class broadsheets');
+    setSubmitting(false);
+  };
+
+  const handleResubmitRevokedClass = async () => {
+    if (!classResubmissionRow) return;
+    setSubmitting(true);
+    const result = await call('/broadsheets/resubmit-revoked-class', {
+      method: 'POST',
+      body: { class_id: classResubmissionRow.class_id, session_id: classResubmissionRow.session_id, term_id: classResubmissionRow.term_id },
+    });
+    if (result.success && result.data) {
+      setClassResubmissionReport(result.data);
+      const auditOk = result.data.audit_logged !== false;
+      showToast(auditOk && !result.data.failed?.length ? 'success' : 'error', `${result.data.newly_submitted?.length || 0} corrected subject(s) resubmitted; ${result.data.excluded?.length || 0} excluded; ${result.data.failed?.length || 0} failed.${auditOk ? '' : ' Audit logging failed.'}`);
+      await fetchBroadsheets();
+    } else showToast('error', result.error || 'Unable to resubmit the corrected class broadsheet');
     setSubmitting(false);
   };
 
@@ -300,6 +318,7 @@ export default function BroadsheetsPage() {
       <Button variant="secondary" size="sm" onClick={() => previewFullClassBroadsheet(row.representative)}>Full Class Preview</Button>
       <Button variant="outline" size="sm" onClick={() => printFullClassBroadsheet(row.representative)}>Print Full Class</Button>
       <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setShowSubjectsModal(true); }}>Review Subjects</Button>
+      {row.can_resubmit_revoked && <Button variant="primary" size="sm" loading={submitting} onClick={() => { setClassResubmissionRow(row); setClassResubmissionReport(null); }}>Resubmit Corrected Class ({row.resubmittable_count})</Button>}
       {(row.can_approve || row.can_reapprove_revoked) && <Button variant="success" size="sm" loading={submitting} onClick={() => { setClassApprovalRow(row); setClassApprovalReport(null); }}>{row.can_reapprove_revoked ? `Approve Revoked Broadsheet${row.eligible_approval_count ? ` (${row.eligible_approval_count} eligible)` : ''}` : `Approve Submitted Subjects (${row.eligible_approval_count})`}</Button>}
       {row.can_return && <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setSelectedBroadsheet(row.representative); setReturnWholeClass(true); setShowReturnModal(true); }}>Return Submitted Subjects ({row.eligible_return_count})</Button>}
       {isSuperAdmin && row.can_revoke_approval && <Button variant="danger" size="sm" onClick={() => { setRevokeApprovalRow(row); setRevokeReason(''); }}>Revoke Approval</Button>}
@@ -375,6 +394,23 @@ export default function BroadsheetsPage() {
             ['Failed', classApprovalReport.failed],
           ].map(([heading, entries]: any) => entries?.length ? <section key={heading}><h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{entries.map((entry: any) => <li key={`${entry.subject_id}-${entry.reason || entry.submission_id}`}>{entry.subject_name || entry.subject_id}{entry.reason ? `: ${entry.reason}` : ''}</li>)}</ul></section> : null)}
         </div> : <div className="space-y-3 text-sm"><p>Approve eligible submitted subjects in {classApprovalRow?.class_name}. This also resumes approval after a Super Admin revokes it. Already-approved subjects remain untouched; missing, draft, returned, and incomplete subjects are excluded with reasons.</p><p>Eligible submitted subjects: <strong>{classApprovalRow?.eligible_approval_count || 0}</strong>. Already approved: <strong>{classApprovalRow?.already_approved_count || 0}</strong>.</p></div>}
+      </Modal>
+      <Modal
+        open={!!classResubmissionRow}
+        onClose={() => { if (!submitting) { setClassResubmissionRow(null); setClassResubmissionReport(null); } }}
+        title={classResubmissionReport ? 'Corrected Class Resubmission Results' : 'Resubmit Corrected Class Broadsheet'}
+        size="md"
+        footer={!classResubmissionReport ? <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setClassResubmissionRow(null)} disabled={submitting}>Cancel</Button><Button onClick={handleResubmitRevokedClass} loading={submitting}>Resubmit Corrected Class</Button></div> : <Button onClick={() => { setClassResubmissionRow(null); setClassResubmissionReport(null); }}>Close</Button>}
+      >
+        {classResubmissionReport ? <div className="space-y-3 text-sm">
+          <p><strong>{classResubmissionReport.newly_submitted?.length || 0}</strong> resubmitted; <strong>{classResubmissionReport.already_submitted?.length || 0}</strong> already submitted; <strong>{classResubmissionReport.already_approved?.length || 0}</strong> already approved; <strong>{classResubmissionReport.excluded?.length || 0}</strong> excluded; <strong>{classResubmissionReport.failed?.length || 0}</strong> failed.</p>
+          <p>Current class status: <StatusBadge status={classResubmissionReport.class_status || 'partial'} /></p>
+          {classResubmissionReport.audit_logged === false && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">Resubmission completed, but the audit entry could not be saved.</p>}
+          {[
+            ['Excluded', classResubmissionReport.excluded],
+            ['Failed', classResubmissionReport.failed],
+          ].map(([heading, entries]: any) => entries?.length ? <section key={heading}><h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{entries.map((entry: any) => <li key={`${entry.subject_id}-${entry.reason}`}>{entry.subject_name || entry.subject_id}: {entry.reason}</li>)}</ul></section> : null)}
+        </div> : <div className="space-y-3 text-sm"><p>Resubmit eligible corrected subjects in {classResubmissionRow?.class_name} to class-wide review. Only previously revoked subjects in Returned status with complete, valid scores will be submitted. Already submitted and approved subjects will remain untouched.</p><p>Eligible corrected subjects: <strong>{classResubmissionRow?.resubmittable_count || 0}</strong>. Incomplete or otherwise ineligible subjects will be listed and left unchanged.</p></div>}
       </Modal>
       <Modal open={showSubjectsModal} onClose={() => setShowSubjectsModal(false)} title={`Subject Submissions — ${selectedClassReviewRow?.class_name || ''}`} size="lg">
         <div className="space-y-3">

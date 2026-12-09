@@ -4,7 +4,7 @@ import { authenticate, authorizeAdmin, authorizeSuperAdmin, authorizeTeacher } f
 import { validate } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
 import { submitBroadsheetSchema, submitClassBroadsheetSchema, classBroadsheetActionSchema, revokeClassBroadsheetSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
-import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, revokeClassBroadsheetApproval, getBroadsheets, getClassBroadsheetReviews, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
+import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, revokeClassBroadsheetApproval, resubmitRevokedClassBroadsheet, getBroadsheets, getClassBroadsheetReviews, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
 import { getTeacherRecordForUser } from '../services/accessService';
 import { getTeacherAssignments } from '../services/teacherService';
 
@@ -170,6 +170,11 @@ router.post('/submit-class', authenticate, authorizeTeacher, validate(submitClas
 
 router.post('/approve-class', authenticate, authorizeAdmin, validate(classBroadsheetActionSchema), async (req: Request, res: Response, next: NextFunction) => {
   try { res.json({ success: true, data: await approveClassBroadsheet(req.body, req.authUserId!) }); }
+  catch (error) { next(error); }
+});
+
+router.post('/resubmit-revoked-class', authenticate, authorizeAdmin, validate(classBroadsheetActionSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, data: await resubmitRevokedClassBroadsheet(req.body, req.authUserId!) }); }
   catch (error) { next(error); }
 });
 
