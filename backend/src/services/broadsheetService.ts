@@ -708,6 +708,7 @@ export async function getClassBroadsheetReviews() {
       subjects,
       status: getClassBroadsheetStatus(activeSubjectIds, group.sheets),
       can_approve: subjects.some((subject: any) => subject.can_approve),
+      can_reapprove_revoked: subjects.some((subject: any) => Boolean(subject.submission?.approval_revoked_at)),
       can_return: subjects.some((subject: any) => subject.can_return),
       can_revoke_approval: subjects.some((subject: any) => subject.status === 'approved'),
       eligible_approval_count: plan.approvalCandidates.length,

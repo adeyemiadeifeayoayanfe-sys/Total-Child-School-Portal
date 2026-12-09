@@ -300,7 +300,7 @@ export default function BroadsheetsPage() {
       <Button variant="secondary" size="sm" onClick={() => previewFullClassBroadsheet(row.representative)}>Full Class Preview</Button>
       <Button variant="outline" size="sm" onClick={() => printFullClassBroadsheet(row.representative)}>Print Full Class</Button>
       <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setShowSubjectsModal(true); }}>Review Subjects</Button>
-      {row.can_approve && <Button variant="success" size="sm" loading={submitting} onClick={() => { setClassApprovalRow(row); setClassApprovalReport(null); }}>Approve Submitted Subjects ({row.eligible_approval_count})</Button>}
+      {(row.can_approve || row.can_reapprove_revoked) && <Button variant="success" size="sm" loading={submitting} onClick={() => { setClassApprovalRow(row); setClassApprovalReport(null); }}>{row.can_reapprove_revoked ? `Approve Revoked Broadsheet${row.eligible_approval_count ? ` (${row.eligible_approval_count} eligible)` : ''}` : `Approve Submitted Subjects (${row.eligible_approval_count})`}</Button>}
       {row.can_return && <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setSelectedBroadsheet(row.representative); setReturnWholeClass(true); setShowReturnModal(true); }}>Return Submitted Subjects ({row.eligible_return_count})</Button>}
       {isSuperAdmin && row.can_revoke_approval && <Button variant="danger" size="sm" onClick={() => { setRevokeApprovalRow(row); setRevokeReason(''); }}>Revoke Approval</Button>}
     </div> },
@@ -374,7 +374,7 @@ export default function BroadsheetsPage() {
             ['Excluded', classApprovalReport.excluded],
             ['Failed', classApprovalReport.failed],
           ].map(([heading, entries]: any) => entries?.length ? <section key={heading}><h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{entries.map((entry: any) => <li key={`${entry.subject_id}-${entry.reason || entry.submission_id}`}>{entry.subject_name || entry.subject_id}{entry.reason ? `: ${entry.reason}` : ''}</li>)}</ul></section> : null)}
-        </div> : <div className="space-y-3 text-sm"><p>Approve eligible submitted subjects in {classApprovalRow?.class_name}. Already-approved subjects will remain untouched; missing, draft, returned, and incomplete subjects will be excluded with reasons.</p><p>Eligible submitted subjects: <strong>{classApprovalRow?.eligible_approval_count || 0}</strong>. Already approved: <strong>{classApprovalRow?.already_approved_count || 0}</strong>.</p></div>}
+        </div> : <div className="space-y-3 text-sm"><p>Approve eligible submitted subjects in {classApprovalRow?.class_name}. This also resumes approval after a Super Admin revokes it. Already-approved subjects remain untouched; missing, draft, returned, and incomplete subjects are excluded with reasons.</p><p>Eligible submitted subjects: <strong>{classApprovalRow?.eligible_approval_count || 0}</strong>. Already approved: <strong>{classApprovalRow?.already_approved_count || 0}</strong>.</p></div>}
       </Modal>
       <Modal open={showSubjectsModal} onClose={() => setShowSubjectsModal(false)} title={`Subject Submissions — ${selectedClassReviewRow?.class_name || ''}`} size="lg">
         <div className="space-y-3">
