@@ -820,6 +820,8 @@ async function getReportCardContext(classId: string, sessionId: string, termId: 
   return {
     settings,
     next_term_start_date: nextTerm?.start_date || null,
+    this_term_ends_on: settings.this_term_ends_on || null,
+    next_term_starts_on: settings.next_term_starts_on || null,
     class_teacher_name: classTeacher.display_name || '',
     class_teacher_status: classTeacher.status,
     school_open_days: termSettingsResponse.data?.school_open_days ?? null,

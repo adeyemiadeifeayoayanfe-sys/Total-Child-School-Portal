@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { supabaseAdmin } from '../config/supabase';
 import { authenticate, authorizeAdmin, authorizeSuperAdmin } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { isValidSchoolDate } from '../utils/reportCardSettings';
 import { getSchoolSettings, updateSchoolSettings, setCurrentSession, setCurrentTerm, setAssessmentStage, getGradingRules, createGradingRule, updateGradingRule, deleteGradingRule } from '../services/settingsService';
 
 const router = Router();
@@ -28,6 +29,13 @@ router.get('/', authenticate, authorizeAdmin, async (req: Request, res: Response
  */
 router.put('/', authenticate, authorizeSuperAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    for (const key of ['this_term_ends_on', 'next_term_starts_on']) {
+      if (!(key in req.body) || req.body[key] === null || req.body[key] === '') continue;
+      const value = req.body[key];
+      if (!isValidSchoolDate(value)) {
+        throw new AppError(`${key} must be a valid date in YYYY-MM-DD format`, 400);
+      }
+    }
     const settings = await updateSchoolSettings(req.body, req.authUserId!);
     res.json({
       success: true,

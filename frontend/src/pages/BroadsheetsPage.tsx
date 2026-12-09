@@ -16,6 +16,7 @@ export default function BroadsheetsPage() {
   const { user, activeRole } = useAuth();
 
   const [broadsheets, setBroadsheets] = useState<BroadsheetSubmission[]>([]);
+  const [classReviewRows, setClassReviewRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [broadsheetLoadError, setBroadsheetLoadError] = useState('');
   const [showReturnModal, setShowReturnModal] = useState(false);
@@ -31,18 +32,9 @@ export default function BroadsheetsPage() {
   const [teacherAcademicContext, setTeacherAcademicContext] = useState<{ sessionId: string; termId: string } | null>(null);
   const [classApprovalRow, setClassApprovalRow] = useState<any>(null);
   const [classApprovalReport, setClassApprovalReport] = useState<any>(null);
-
-  const classReviewRows = Array.from(broadsheets.reduce((groups, sheet) => {
-    const key = `${sheet.class_id}:${sheet.session_id}:${sheet.term_id}`;
-    const group = groups.get(key) || { id: key, class_id: sheet.class_id, session_id: sheet.session_id, term_id: sheet.term_id, class_name: sheet.class?.name || '—', session_name: (sheet as any).session?.name || '—', term_name: (sheet as any).term?.name || '—', sheets: [] as BroadsheetSubmission[] };
-    group.sheets.push(sheet);
-    groups.set(key, group);
-    return groups;
-  }, new Map<string, { id: string; class_id: string; session_id: string; term_id: string; class_name: string; session_name: string; term_name: string; sheets: BroadsheetSubmission[] }>()).values()).map((group) => ({
-    ...group,
-    representative: group.sheets[0],
-    status: group.sheets.every((sheet) => sheet.status === 'approved') ? 'approved' : group.sheets.every((sheet) => sheet.status === 'submitted') ? 'pending' : group.sheets.every((sheet) => sheet.status === 'returned') ? 'returned' : group.sheets.every((sheet) => sheet.status === 'draft') ? 'draft' : 'partial',
-  }));
+  const [showSubjectsModal, setShowSubjectsModal] = useState(false);
+  const [selectedClassReviewRow, setSelectedClassReviewRow] = useState<any>(null);
+  const [classSubmissionReport, setClassSubmissionReport] = useState<any>(null);
 
   const role = activeRole || user?.role;
   const isTeacher = role === 'teacher';
@@ -51,15 +43,16 @@ export default function BroadsheetsPage() {
   const fetchBroadsheets = useCallback(async () => {
     setLoading(true);
     setBroadsheetLoadError('');
-    const result = await call('/broadsheets');
+    const result = await call(isAdmin ? '/broadsheets/class-review' : '/broadsheets');
     if (result.success && result.data) {
-      setBroadsheets(result.data as BroadsheetSubmission[]);
+      if (isAdmin) setClassReviewRows(result.data as any[]);
+      else setBroadsheets(result.data as BroadsheetSubmission[]);
     } else {
       setBroadsheetLoadError(result.error || 'Unable to load submitted broadsheets');
       showToast('error', result.error || 'Unable to load submitted broadsheets');
     }
     setLoading(false);
-  }, [call, showToast]);
+  }, [call, isAdmin, showToast]);
 
   const loadTeacherBroadsheet = useCallback(async (classId = selectedTeacherClassId, context = teacherAcademicContext) => {
     if (!isTeacher || !classId || !context) return;
@@ -140,12 +133,12 @@ export default function BroadsheetsPage() {
       },
     });
     if (result.success) {
-      const complete = result.data?.complete !== false;
+      const complete = result.data?.fully_submitted === true;
       const auditRecorded = result.data?.audit_logged !== false;
-      const failures = result.data?.failed_subjects || [];
+      setClassSubmissionReport(result.data);
       showToast(complete && auditRecorded ? 'success' : 'error', complete
-        ? auditRecorded ? 'Complete class broadsheet submitted to Admin' : 'Broadsheet submitted, but its audit record could not be saved'
-        : `Only ${result.data?.subjects_submitted || 0} subject sheets submitted. ${failures.length} failed; retry the class submission before Admin review.`);
+        ? auditRecorded ? 'Complete class broadsheet is ready for Admin review' : 'Submission saved, but its audit record could not be saved'
+        : 'Some subjects still need submission or correction. Review the submission report and retry.');
       if (result.data?.notification_error) showToast('error', 'Submission status was saved, but Admin notification could not be delivered');
       await Promise.all([fetchBroadsheets(), loadTeacherBroadsheet()]);
     } else showToast('error', result.error || 'Failed to submit the complete class broadsheet');
@@ -157,9 +150,9 @@ export default function BroadsheetsPage() {
     setSubmitting(true);
     const result = await call('/broadsheets/approve-class', { method: 'POST', body: { class_id: classApprovalRow.class_id, session_id: classApprovalRow.session_id, term_id: classApprovalRow.term_id } });
     if (result.success && result.data) {
-      setClassApprovalReport(result.data);
-      const approvedCount = result.data.approved_subjects || 0;
-      showToast(result.data.audit_logged === false ? 'error' : 'success', `Complete class broadsheet approved (${approvedCount} subject records).${result.data.audit_logged === false ? ' The audit entry could not be saved.' : ''}`);
+      setClassApprovalReport({ ...result.data, action: 'approved' });
+      const auditOk = result.data.audit_logged !== false && !(result.data.audit_failed_subject_ids || []).length;
+      showToast(auditOk ? 'success' : 'error', `${result.data.approved_subjects?.length || 0} submitted subject(s) approved; ${result.data.excluded?.length || 0} excluded; ${result.data.failed?.length || 0} failed.${auditOk ? '' : ' One or more audit entries failed.'}`);
       await fetchBroadsheets();
     } else showToast('error', result.error || 'Failed to approve class broadsheets');
     setSubmitting(false);
@@ -171,20 +164,24 @@ export default function BroadsheetsPage() {
       return;
     }
 
+    if (!returnWholeClass) {
+      showToast('error', 'Only complete class broadsheets can be returned');
+      return;
+    }
     setSubmitting(true);
-    const result = returnWholeClass
-      ? await call('/broadsheets/return-class', { method: 'POST', body: { class_id: selectedBroadsheet.class_id, session_id: selectedBroadsheet.session_id, term_id: selectedBroadsheet.term_id, return_reason: returnReason } })
-      : await call(`/broadsheets/${selectedBroadsheet.id}/return`, { method: 'POST', body: { return_reason: returnReason } });
+    const result = await call('/broadsheets/return-class', { method: 'POST', body: { class_id: selectedBroadsheet.class_id, session_id: selectedBroadsheet.session_id, term_id: selectedBroadsheet.term_id, return_reason: returnReason } });
 
     if (result.success) {
       const auditRecorded = result.data?.audit_logged !== false;
-      showToast(auditRecorded ? 'success' : 'error', returnWholeClass
-        ? auditRecorded ? 'Complete class broadsheet returned to the Class Teacher' : 'Broadsheet returned, but its audit record could not be saved'
-        : 'Broadsheet returned to teacher');
+      const report = { ...result.data, action: 'returned' };
+      setClassApprovalRow(selectedClassReviewRow);
+      setClassApprovalReport(report);
+      const auditOk = auditRecorded && !(result.data?.audit_failed_subject_ids || []).length;
+      showToast(auditOk ? 'success' : 'error', `${result.data?.returned_subjects?.length || 0} submitted subject(s) returned; ${result.data?.excluded?.length || 0} excluded; ${result.data?.failed?.length || 0} failed.${auditOk ? '' : ' One or more audit entries failed.'}`);
       setShowReturnModal(false);
       setReturnWholeClass(false);
       setReturnReason('');
-      fetchBroadsheets();
+      await fetchBroadsheets();
     } else {
       showToast('error', result.error || 'Failed to return broadsheet');
     }
@@ -210,6 +207,13 @@ export default function BroadsheetsPage() {
     const result = await call(`/broadsheets/full-preview?${query.toString()}`);
     if (!result.success || !result.data) { showToast('error', result.error || 'Failed to prepare the full class broadsheet'); return; }
     setPreviewHtml(broadsheetDocument(result.data));
+  };
+
+  const printFullClassBroadsheet = async (broadsheet: BroadsheetSubmission) => {
+    const query = new URLSearchParams({ class_id: broadsheet.class_id, session_id: broadsheet.session_id, term_id: broadsheet.term_id });
+    const result = await call(`/broadsheets/full-preview?${query.toString()}`);
+    if (!result.success || !result.data) { showToast('error', result.error || 'Failed to prepare the full class broadsheet'); return; }
+    if (!openPrintableDocument(broadsheetDocument(result.data))) showToast('error', 'Please allow pop-ups to print the full class broadsheet');
   };
 
   const columns = [
@@ -266,7 +270,14 @@ export default function BroadsheetsPage() {
     { key: 'session_name', header: 'Academic Session', render: (row: typeof classReviewRows[number]) => row.session_name },
     { key: 'term_name', header: 'Term', render: (row: typeof classReviewRows[number]) => row.term_name },
     { key: 'status', header: 'Complete Broadsheet Status', render: (row: typeof classReviewRows[number]) => <StatusBadge status={row.status} /> },
-    { key: 'actions', header: 'Actions', render: (row: typeof classReviewRows[number]) => <div className="flex flex-wrap gap-2"><Button variant="secondary" size="sm" onClick={() => previewFullClassBroadsheet(row.representative)}>Full Class Preview</Button><Button variant="outline" size="sm" onClick={() => printBroadsheet(row.representative)}>Print</Button>{row.status === 'pending' && <><Button variant="success" size="sm" loading={submitting} onClick={() => { setClassApprovalRow(row); setClassApprovalReport(null); }}>Approve Complete Broadsheet</Button><Button variant="secondary" size="sm" onClick={() => { setSelectedBroadsheet(row.representative); setReturnWholeClass(true); setShowReturnModal(true); }}>Return Complete Broadsheet</Button></>}{row.status === 'approved' && <span className="text-xs text-gray-500">Complete broadsheet approved</span>}{row.status === 'returned' && <span className="text-xs text-amber-700">Returned for Class Teacher correction</span>}{row.status === 'partial' && <span className="text-xs text-amber-700">Submission incomplete; awaiting full class submission</span>}</div> },
+    { key: 'subjects', header: 'Subject Progress', render: (row: any) => `${row.subjects?.filter((item: any) => item.status === 'approved').length || 0} approved · ${row.subjects?.filter((item: any) => item.status === 'submitted').length || 0} submitted · ${row.subjects?.filter((item: any) => item.status === 'missing' || item.status === 'draft' || item.status === 'returned').length || 0} outstanding` },
+    { key: 'actions', header: 'Actions', render: (row: any) => <div className="flex flex-wrap gap-2">
+      <Button variant="secondary" size="sm" onClick={() => previewFullClassBroadsheet(row.representative)}>Full Class Preview</Button>
+      <Button variant="outline" size="sm" onClick={() => printFullClassBroadsheet(row.representative)}>Print Full Class</Button>
+      <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setShowSubjectsModal(true); }}>Review Subjects</Button>
+      {row.can_approve && <Button variant="success" size="sm" loading={submitting} onClick={() => { setClassApprovalRow(row); setClassApprovalReport(null); }}>Approve Submitted Subjects ({row.eligible_approval_count})</Button>}
+      {row.can_return && <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setSelectedBroadsheet(row.representative); setReturnWholeClass(true); setShowReturnModal(true); }}>Return Submitted Subjects ({row.eligible_return_count})</Button>}
+    </div> },
   ];
 
 
@@ -295,10 +306,11 @@ export default function BroadsheetsPage() {
       <Modal
         open={showReturnModal}
         onClose={() => setShowReturnModal(false)}
-        title={returnWholeClass ? 'Return Complete Class Broadsheet' : 'Return Broadsheet'}
+        title="Return Complete Class Broadsheet"
         size="sm"
       >
         <div className="grid gap-4">
+          <p className="rounded border bg-gray-50 p-3 text-sm">Only submitted, unapproved subjects will be returned. Approved, draft, missing, and already-returned subjects will remain unchanged.</p>
           <div className="form-group">
             <label className="form-label">Reason for Return</label>
             <textarea
@@ -311,23 +323,56 @@ export default function BroadsheetsPage() {
             <p className="form-hint">This reason will be visible to the teacher.</p>
           </div>
           <Button variant="danger" onClick={handleReturnBroadsheet} loading={submitting}>
-            {returnWholeClass ? 'Return Complete Broadsheet' : 'Return Broadsheet'}
+            Return Submitted Subjects
           </Button>
         </div>
       </Modal>
       <Modal
         open={!!classApprovalRow}
         onClose={() => { setClassApprovalRow(null); setClassApprovalReport(null); }}
-        title={classApprovalReport ? 'Class Broadsheet Approval Results' : 'Approve Complete Class Broadsheet'}
+        title={classApprovalReport ? `Class Broadsheet ${classApprovalReport.action === 'returned' ? 'Return' : 'Approval'} Results` : 'Process Submitted Class Subjects'}
         size="md"
-        footer={!classApprovalReport ? <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setClassApprovalRow(null)}>Cancel</Button><Button variant="success" onClick={handleApproveClass} loading={submitting}>Approve Complete Broadsheet</Button></div> : <Button onClick={() => { setClassApprovalRow(null); setClassApprovalReport(null); }}>Close</Button>}
+        footer={!classApprovalReport ? <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setClassApprovalRow(null)}>Cancel</Button><Button variant="success" onClick={handleApproveClass} loading={submitting}>Approve Eligible Submitted Subjects</Button></div> : <Button onClick={() => { setClassApprovalRow(null); setClassApprovalReport(null); }}>Close</Button>}
       >
         {classApprovalReport ? <div className="space-y-3 text-sm">
-        <p>Complete class broadsheet status: <strong>{classApprovalReport.status === 'approved' ? 'Approved' : 'Processed'}</strong> ({classApprovalReport.approved_subjects || 0} subject records updated).</p>
-          {!classApprovalReport.audit_logged && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">Approval actions completed, but the class summary audit entry could not be recorded. Check the audit log.</p>}
-          {classApprovalReport.notification_errors?.length > 0 && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">The class status was saved, but a teacher notification could not be delivered.</p>}
-          {[['Excluded', classApprovalReport.excluded], ['Failed', classApprovalReport.failed]].map(([heading, entries]: any) => entries?.length ? <section key={heading}><h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{entries.map((entry: any) => <li key={`${entry.subject_id}-${entry.reason}`}>{entry.subject_name}: {entry.reason}</li>)}</ul></section> : null)}
-        </div> : <p>Approve the complete submitted class broadsheet for {classApprovalRow?.class_name}. This applies the approval to the full class submission at once, including its configured subject sheets.</p>}
+          {classApprovalReport.action === 'returned' && <p><strong>{classApprovalReport.returned_subjects?.length || 0}</strong> returned; <strong>{classApprovalReport.already_approved?.length || 0}</strong> already approved; <strong>{classApprovalReport.excluded?.length || 0}</strong> excluded; <strong>{classApprovalReport.failed?.length || 0}</strong> failed.</p>}
+          {classApprovalReport.action !== 'returned' && <p><strong>{classApprovalReport.approved_subjects?.length || 0}</strong> approved; <strong>{classApprovalReport.already_approved?.length || 0}</strong> already approved; <strong>{classApprovalReport.excluded?.length || 0}</strong> excluded; <strong>{classApprovalReport.failed?.length || 0}</strong> failed.</p>}
+          <p>Current class status: <StatusBadge status={classApprovalReport.class_status || 'partial'} /></p>
+          {classApprovalReport.audit_logged === false && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">The class action completed, but its summary audit entry could not be saved.</p>}
+          {!!classApprovalReport.audit_failed_subject_ids?.length && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">Per-subject audit failed for: {classApprovalReport.audit_failed_subject_ids.join(', ')}.</p>}
+          {!!classApprovalReport.notification_errors?.length && <p className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">The class action completed, but one or more teacher notifications could not be delivered.</p>}
+          {[
+            ['Approved', classApprovalReport.approved_subjects],
+            ['Returned', classApprovalReport.returned_subjects],
+            ['Already approved', classApprovalReport.already_approved],
+            ['Excluded', classApprovalReport.excluded],
+            ['Failed', classApprovalReport.failed],
+          ].map(([heading, entries]: any) => entries?.length ? <section key={heading}><h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{entries.map((entry: any) => <li key={`${entry.subject_id}-${entry.reason || entry.submission_id}`}>{entry.subject_name || entry.subject_id}{entry.reason ? `: ${entry.reason}` : ''}</li>)}</ul></section> : null)}
+        </div> : <div className="space-y-3 text-sm"><p>Approve eligible submitted subjects in {classApprovalRow?.class_name}. Already-approved subjects will remain untouched; missing, draft, returned, and incomplete subjects will be excluded with reasons.</p><p>Eligible submitted subjects: <strong>{classApprovalRow?.eligible_approval_count || 0}</strong>. Already approved: <strong>{classApprovalRow?.already_approved_count || 0}</strong>.</p></div>}
+      </Modal>
+      <Modal open={showSubjectsModal} onClose={() => setShowSubjectsModal(false)} title={`Subject Submissions — ${selectedClassReviewRow?.class_name || ''}`} size="lg">
+        <div className="space-y-3">
+          {(selectedClassReviewRow?.subjects || []).map((subject: any) => <div key={subject.subject_id} className="flex flex-wrap items-center justify-between gap-3 border-b py-3 text-sm">
+            <div className="min-w-48"><div className="font-medium">{subject.subject_name}</div><div className="mt-1 flex items-center gap-2"><StatusBadge status={subject.status} />{subject.approval_exclusion_reason && <span className="text-amber-800">{subject.approval_exclusion_reason}</span>}</div></div>
+            <div className="flex flex-wrap gap-2">
+              {subject.submission && <><Button size="sm" variant="secondary" onClick={async () => { const html = await prepareBroadsheet(subject.submission); if (html) setPreviewHtml(html); }}>Preview</Button><Button size="sm" variant="outline" onClick={() => printBroadsheet(subject.submission)}>Print</Button></>}
+            </div>
+          </div>)}
+          {!selectedClassReviewRow?.subjects?.length && <p className="text-sm text-gray-600">No active subject assignments were found for this class and session.</p>}
+        </div>
+      </Modal>
+      <Modal open={!!classSubmissionReport} onClose={() => setClassSubmissionReport(null)} title="Class Submission Report" size="md">
+        {classSubmissionReport && <div className="space-y-3 text-sm">
+          <p>Class state: <StatusBadge status={classSubmissionReport.class_status} />{classSubmissionReport.fully_submitted ? ' All active subjects are submitted or already approved.' : ' Some subjects still need attention.'}</p>
+          {!classSubmissionReport.audit_logged && <p className="rounded border border-amber-300 bg-amber-50 p-2">The submission was processed, but the class audit entry could not be saved.</p>}
+          {[
+            ['Newly submitted', classSubmissionReport.newly_submitted],
+            ['Already submitted (unchanged)', classSubmissionReport.already_submitted],
+            ['Already approved (unchanged)', classSubmissionReport.already_approved],
+            ['Needs correction or submission', classSubmissionReport.requiring_correction],
+            ['Failed', classSubmissionReport.failed],
+          ].map(([heading, entries]: any) => entries?.length ? <section key={heading}><h4 className="font-semibold">{heading}</h4><ul className="list-disc pl-5">{entries.map((entry: any) => <li key={`${entry.subject_id}-${entry.reason || entry.subject_name}`}>{entry.subject_name || entry.subject_id}{entry.reason ? `: ${entry.reason}` : ''}</li>)}</ul></section> : null)}
+        </div>}
       </Modal>
       <Modal open={!!previewHtml} onClose={() => setPreviewHtml('')} title="Broadsheet Preview" size="lg" footer={<Button onClick={() => { if (!openPrintableDocument(previewHtml)) showToast('error', 'Please allow pop-ups to print the broadsheet'); }}>Print / Save as PDF</Button>}>
         <iframe title="Broadsheet document preview" className="h-[620px] w-full border-0" srcDoc={previewHtml} />

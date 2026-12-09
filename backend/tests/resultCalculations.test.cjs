@@ -4,6 +4,7 @@ const calculations = require('../dist/utils/resultCalculations.js');
 const attendance = require('../dist/utils/attendanceCalculations.js');
 const classTeacher = require('../dist/utils/classTeacherResolution.js');
 const classBroadsheetState = require('../dist/utils/classBroadsheetState.js');
+const reportCardSettings = require('../dist/utils/reportCardSettings.js');
 
 test('score total distinguishes valid zeroes from missing scores', () => {
   assert.equal(calculations.calculateSubjectTotal({ test1: 0, test2: 0, test3: 0, examination: 0 }), 0);
@@ -52,6 +53,14 @@ test('attendance percentage uses configured opening days only', () => {
   assert.equal(attendance.isAttendanceWithinOpeningDays(21, 20), false);
 });
 
+test('school-wide report-card dates accept valid ISO dates and reject invalid dates', () => {
+  assert.equal(reportCardSettings.isValidSchoolDate('2026-08-14'), true);
+  assert.equal(reportCardSettings.isValidSchoolDate('2024-02-29'), true);
+  assert.equal(reportCardSettings.isValidSchoolDate('2026-02-29'), false);
+  assert.equal(reportCardSettings.isValidSchoolDate('14/08/2026'), false);
+  assert.equal(reportCardSettings.isValidSchoolDate(null), false);
+});
+
 test('class-teacher resolution scopes assignments to class and session', () => {
   const assignments = [
     { class_id: 'class-a', session_id: 'session-old', teacher_id: 'teacher-old', is_class_teacher: true },
@@ -82,4 +91,89 @@ test('class broadsheet lifecycle has one pending, approved or returned state', (
   assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, subjects.map((subject_id) => ({ subject_id, status: 'returned' }))), 'returned');
   assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, [{ subject_id: 'math', status: 'submitted' }, { subject_id: 'english', status: 'draft' }]), 'partial');
   assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, []), 'draft');
+});
+test('a class with approved and remaining draft or missing subjects stays visible as partial', () => {
+  const subjects = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const submissions = ['a', 'b', 'c', 'd'].map((subject_id) => ({ subject_id, status: 'approved' }));
+  assert.equal(classBroadsheetState.getClassBroadsheetStatus(subjects, submissions), 'partial');
+  assert.deepEqual(classBroadsheetState.getUnapprovedSubjectIds(subjects, submissions), ['e', 'f', 'g']);
+});
+
+test('class submission retries skip approved and submitted records without mutating their metadata', () => {
+  const approved = { id: 'a-row', subject_id: 'a', status: 'approved', teacher_id: 'old-owner', approved_at: 'approval-time' };
+  const submitted = { id: 'b-row', subject_id: 'b', status: 'submitted', teacher_id: 'existing-owner', submitted_at: 'original-time' };
+  const snapshots = structuredClone([approved, submitted]);
+  const plan = classBroadsheetState.planClassSubmissionRetry(
+    ['a', 'b', 'c', 'd'],
+    [approved, submitted, { id: 'c-row', subject_id: 'c', status: 'draft' }, { id: 'd-row', subject_id: 'd', status: 'returned' }],
+  );
+  assert.deepEqual(plan.alreadyApproved, ['a']);
+  assert.deepEqual(plan.alreadySubmitted, ['b']);
+  assert.deepEqual(plan.newlySubmittable, ['c', 'd']);
+  assert.deepEqual(plan.requiringCorrection, []);
+  assert.deepEqual([approved, submitted], snapshots);
+});
+
+test('missing submissions can be created on retry and unsupported states require correction', () => {
+  const plan = classBroadsheetState.planClassSubmissionRetry(
+    ['missing', 'invalid'],
+    [{ id: 'invalid-row', subject_id: 'invalid', status: 'archived' }],
+  );
+  assert.deepEqual(plan.newlySubmittable, ['missing']);
+  assert.deepEqual(plan.requiringCorrection, [{ subject_id: 'invalid', reason: 'Unsupported broadsheet status: archived' }]);
+});
+
+test('partial class approval accepts complete submitted subjects and preserves approved subjects', () => {
+  const subjects = ['approved', 'ready', 'incomplete', 'draft', 'returned', 'missing'].map((subject_id) => ({ subject_id, subject_name: subject_id }));
+  const submissions = [
+    { id: 'approved-id', subject_id: 'approved', status: 'approved' },
+    { id: 'ready-id', subject_id: 'ready', status: 'submitted' },
+    { id: 'incomplete-id', subject_id: 'incomplete', status: 'submitted' },
+    { id: 'draft-id', subject_id: 'draft', status: 'draft' },
+    { id: 'returned-id', subject_id: 'returned', status: 'returned' },
+  ];
+  const scores = [
+    { student_id: 'student-1', subject_id: 'ready', test1: 0, test2: 20, test3: 20, examination: 40 },
+    { student_id: 'student-1', subject_id: 'incomplete', test1: 20, test2: 20, test3: 20, examination: null },
+  ];
+  const plan = classBroadsheetState.planClassBroadsheetActions(subjects, submissions, ['student-1'], scores);
+  assert.deepEqual(plan.alreadyApproved.map((item) => item.subject_id), ['approved']);
+  assert.deepEqual(plan.approvalCandidates.map((item) => item.subject_id), ['ready']);
+  assert.match(plan.approvalExcluded.find((item) => item.subject_id === 'incomplete').reason, /missing or invalid/);
+  assert.deepEqual(plan.approvalExcluded.map((item) => item.subject_id).sort(), ['draft', 'incomplete', 'missing', 'returned']);
+});
+
+test('class return targets submitted subjects only and never includes already-approved records', () => {
+  const subjects = ['approved', 'submitted', 'draft', 'returned', 'missing'].map((subject_id) => ({ subject_id, subject_name: subject_id }));
+  const submissions = [
+    { id: 'approved-row', subject_id: 'approved', status: 'approved' },
+    { id: 'submitted-row', subject_id: 'submitted', status: 'submitted' },
+    { id: 'draft-row', subject_id: 'draft', status: 'draft' },
+    { id: 'returned-row', subject_id: 'returned', status: 'returned' },
+  ];
+  const plan = classBroadsheetState.planClassBroadsheetActions(subjects, submissions, ['student-1'], []);
+  assert.deepEqual(plan.returnCandidates.map((item) => item.subject_id), ['submitted']);
+  assert.deepEqual(plan.alreadyApproved.map((item) => item.subject_id), ['approved']);
+  assert.deepEqual(plan.returnExcluded.map((item) => item.subject_id).sort(), ['draft', 'missing', 'returned']);
+});
+
+test('returned subjects are eligible for teacher retry and repeated class approval is a no-op plan', () => {
+  const retry = classBroadsheetState.planClassSubmissionRetry(['subject'], [{ id: 'row', subject_id: 'subject', status: 'returned' }]);
+  assert.deepEqual(retry.newlySubmittable, ['subject']);
+  const repeatApproval = classBroadsheetState.planClassBroadsheetActions(
+    [{ subject_id: 'subject', subject_name: 'Subject' }],
+    [{ id: 'row', subject_id: 'subject', status: 'approved' }],
+    ['student-1'],
+    [],
+  );
+  assert.deepEqual(repeatApproval.approvalCandidates, []);
+  assert.equal(repeatApproval.alreadyApproved.length, 1);
+});
+
+test('report generation remains blocked for every missing approval and opens when all are approved', () => {
+  const subjects = ['one', 'two', 'three'];
+  assert.deepEqual(classBroadsheetState.getUnapprovedSubjectIds(subjects, [
+    { subject_id: 'one', status: 'approved' }, { subject_id: 'two', status: 'submitted' },
+  ]), ['two', 'three']);
+  assert.deepEqual(classBroadsheetState.getUnapprovedSubjectIds(subjects, subjects.map((subject_id) => ({ subject_id, status: 'approved' }))), []);
 });

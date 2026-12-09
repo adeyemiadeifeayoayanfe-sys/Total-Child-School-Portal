@@ -13,6 +13,7 @@ export default function ReportSettingsPage() {
   const [classes, setClasses] = useState<any[]>([]);
   const [selection, setSelection] = useState({ session_id: '', term_id: '', class_id: '' });
   const [termSettings, setTermSettings] = useState({ school_open_days: '', allow_teacher_attendance_editing: false });
+  const [schoolDates, setSchoolDates] = useState({ this_term_ends_on: '', next_term_starts_on: '' });
   const [fee, setFee] = useState({ amount: '', payment_deadline: '' });
   const [identity, setIdentity] = useState<SchoolIdentity>({ organization_name: '', school_name: '', school_section: '', school_address: '', school_logo: '' });
   const [saving, setSaving] = useState(false);
@@ -26,6 +27,7 @@ export default function ReportSettingsPage() {
     if (settingsResult.success && settingsResult.data) {
       const settings = settingsResult.data as Record<string, any>;
       setIdentity({ organization_name: settings.organization_name || '', school_name: settings.school_name || '', school_section: settings.school_section || '', school_address: settings.school_address || '', school_logo: settings.school_logo || '' });
+      setSchoolDates({ this_term_ends_on: settings.this_term_ends_on || '', next_term_starts_on: settings.next_term_starts_on || '' });
     }
     const current = sessionList.find((item) => item.is_current) || sessionList[0];
     const term = current?.terms?.find((item: any) => item.is_current) || current?.terms?.[0];
@@ -62,6 +64,10 @@ export default function ReportSettingsPage() {
     return save('/settings/class-fee-schedules', { ...selection, amount: Number(fee.amount), payment_deadline: fee.payment_deadline || null }, 'Class fee schedule saved');
   };
   const saveIdentity = () => save('/settings', identity, 'School identity saved');
+  const saveSchoolDates = () => save('/settings', {
+    this_term_ends_on: schoolDates.this_term_ends_on || null,
+    next_term_starts_on: schoolDates.next_term_starts_on || null,
+  }, 'School-wide term dates saved');
 
   return <div>
     <div className="page-header"><div><h1 className="page-title">Report Settings</h1><p className="page-description">Manage school identity, attendance controls and historical class fee schedules.</p></div></div>
@@ -80,6 +86,9 @@ export default function ReportSettingsPage() {
     </div></Card>
     <div className="mt-6 grid gap-6 lg:grid-cols-2"><Card title="Attendance Controls"><div className="grid gap-4">
       <label><span className="form-label">School Opening Days</span><input className="form-input" type="number" min="0" value={termSettings.school_open_days} onChange={(event) => setTermSettings({ ...termSettings, school_open_days: event.target.value })} /></label>
+      <label><span className="form-label">This term ends on</span><input className="form-input" type="date" value={schoolDates.this_term_ends_on} onChange={(event) => setSchoolDates({ ...schoolDates, this_term_ends_on: event.target.value })} /></label>
+      <label><span className="form-label">Next term starts on</span><input className="form-input" type="date" value={schoolDates.next_term_starts_on} onChange={(event) => setSchoolDates({ ...schoolDates, next_term_starts_on: event.target.value })} /></label>
+      <Button onClick={saveSchoolDates} loading={saving}>Save School-wide Term Dates</Button>
       <label className="flex items-center gap-3"><input type="checkbox" checked={termSettings.allow_teacher_attendance_editing} onChange={(event) => setTermSettings({ ...termSettings, allow_teacher_attendance_editing: event.target.checked })} /><span>Allow Teachers to Edit Attendance</span></label>
       <Button onClick={saveTerm} loading={saving}>Save Attendance Settings</Button>
     </div></Card><Card title="Class Fee Schedule"><div className="grid gap-4">

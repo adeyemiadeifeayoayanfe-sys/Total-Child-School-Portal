@@ -1,4 +1,5 @@
 import { formatStudentName } from './studentName';
+import { resolveReportCardGrade } from './reportCardGrading';
 
 export interface GradeRule {
   grade: string;
@@ -57,6 +58,12 @@ const hasValue = (value: unknown) =>
 const displayAcademicTerm = (value: unknown) => {
   const name = String(value || '').trim().replace(/\s+term$/i, '');
   return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)} Term` : '';
+};
+
+const formatReportDate = (value: unknown) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const [year, month, day] = value.split('-');
+  return `${day}/${month}/${year}`;
 };
 
 const getGradeRule = (value: unknown, rules: GradeRule[]) => {
@@ -145,7 +152,7 @@ export function reportCardDocument(
   const overallAverage = complete
     ? Number(result.term_average ?? overallTotal / allScores.length)
     : '';
-  const overallRule = getGradeRule(overallAverage, gradeRules);
+  const overallGrade = resolveReportCardGrade(overallAverage, complete, gradeRules);
 
   const isThirdTerm = String(result.term?.name || '')
     .trim()
@@ -169,14 +176,14 @@ export function reportCardDocument(
     ? `<img src="${escapeHtml(student.photo_url)}" alt="Student photograph">`
     : '';
 
-  const positionRow = isThirdTerm
-    ? `<td class="label">Position</td><td>${score(result.term_position)}</td>`
-    : '<td colspan="2"></td>';
+  const position = isThirdTerm ? score(result.term_position) : '';
+  const termEndDate = formatReportDate(settings.this_term_ends_on || report.this_term_ends_on);
+  const nextTermStartDate = formatReportDate(settings.next_term_starts_on || report.next_term_starts_on);
 
   return `<section class="report-card">
     ${sample}
     <div class="head">
-      <div><img src="${escapeHtml(logo(settings.school_logo))}" alt="School logo"></div>
+      <div class="logo-box"><img src="${escapeHtml(logo(settings.school_logo))}" alt="School logo"></div>
       <div>
         <h1>${escapeHtml(settings.organization_name || '')}</h1>
         <h1>${escapeHtml(settings.school_name || '')}</h1>
@@ -193,14 +200,14 @@ export function reportCardDocument(
         <td>${escapeHtml(displayAcademicTerm(result.term?.name))}</td>
         <td class="label">Academic Session</td>
         <td>${escapeHtml(result.session?.name || '')}</td>
-        <td class="label">Session</td>
-        <td>${escapeHtml(report.session_label || result.session?.name || '')}</td>
+        <td class="label">Position</td>
+        <td>${position}</td>
       </tr>
       <tr>
         <td class="label">This term ends on</td>
-        <td>${escapeHtml(result.term?.end_date || '')}</td>
+        <td>${escapeHtml(termEndDate)}</td>
         <td class="label">Next term begins on</td>
-        <td colspan="3">${escapeHtml(report.next_term_start_date || '')}</td>
+        <td colspan="3">${escapeHtml(nextTermStartDate)}</td>
       </tr>
       <tr>
         <td class="label">Name of Child</td>
@@ -215,8 +222,7 @@ export function reportCardDocument(
       <tr>
         <td class="label">Age</td>
         <td>${age(student.date_of_birth)}</td>
-        ${positionRow}
-        <td colspan="2"></td>
+        <td colspan="4"></td>
       </tr>
       <tr>
         <td class="label">No. of times school opened</td>
@@ -252,8 +258,8 @@ export function reportCardDocument(
           <td colspan="4"></td>
           <td>${score(overallTotal)}</td>
           <td>${overallAverage === '' ? '' : overallAverage.toFixed(2)}</td>
-          <td>${complete ? escapeHtml(overallRule?.grade || '') : ''}</td>
-          <td class="remark">${complete ? escapeHtml(overallRule?.remarks || overallRule?.description || '') : 'IN PROGRESS'}</td>
+          <td>${escapeHtml(overallGrade.grade)}</td>
+          <td class="remark">${complete ? escapeHtml(overallGrade.remark) : 'IN PROGRESS'}</td>
         </tr>
       </tbody>
     </table>
@@ -263,8 +269,8 @@ export function reportCardDocument(
       <div>
         <table class="performance-summary">
           <tbody>
-            <tr><td class="label">Overall Average</td><td>${overallAverage === '' ? '' : `${overallAverage.toFixed(2)}%`}</td><td class="label">Grade</td><td>${complete ? escapeHtml(overallRule?.grade || '') : ''}</td></tr>
-            <tr><td class="label">Overall Remark</td><td colspan="3">${complete ? escapeHtml(overallRule?.remarks || overallRule?.description || '') : 'IN PROGRESS'}</td></tr>
+            <tr><td class="label">Overall Average</td><td>${overallAverage === '' ? '' : `${overallAverage.toFixed(2)}%`}</td><td class="label">Grade</td><td>${escapeHtml(overallGrade.grade)}</td></tr>
+            <tr><td class="label">Overall Remark</td><td colspan="3">${complete ? escapeHtml(overallGrade.remark) : 'IN PROGRESS'}</td></tr>
             ${isThirdTerm ? `<tr><td class="label">Class Position</td><td>${score(result.term_position)}</td><td class="label">Attendance</td><td>${score(totalAttendance)} / ${score(report.school_open_days)}</td></tr>` : `<tr><td class="label">Attendance</td><td>${score(totalAttendance)} / ${score(report.school_open_days)}</td><td class="label">Attendance %</td><td>${attendance}</td></tr>`}
           </tbody>
         </table>
@@ -330,19 +336,21 @@ export function reportCardsDocument(
 <head>
   <title>${escapeHtml(title)}</title>
   <style>
-    @page{size:A4 portrait;margin:8mm}
+    @page{size:A4 portrait;margin:12mm 8mm 8mm}
     *{box-sizing:border-box}
     body{font-family:Arial,sans-serif;font-size:9.5px;line-height:1.2;color:#000;margin:0}
     .report-card{break-after:page;page-break-after:always}
     .report-card:last-child{break-after:auto;page-break-after:auto}
     .sample{text-align:center;font-weight:bold;margin-bottom:4px}
-    .head{display:grid;grid-template-columns:78px 1fr 78px;align-items:center;text-align:center;margin-bottom:6px;gap:6px}
-    .head img{max-width:68px;max-height:68px}
-    .photo{height:76px;border:1px solid #000;display:flex;align-items:center;justify-content:center}
-    .photo img{max-height:74px;max-width:76px}
+    .head{display:grid;grid-template-columns:96px minmax(0,1fr) 82px;align-items:center;text-align:center;margin:4px 0 9px;gap:8px}
+    .logo-box{width:96px;height:88px;display:flex;align-items:center;justify-content:center}
+    .logo-box img{max-width:88px;max-height:84px;width:auto;height:auto;object-fit:contain}
+    .head>div:nth-child(2){min-width:0}
+    .photo{width:82px;height:88px;border:1px solid #000;display:flex;align-items:center;justify-content:center}
+    .photo img{max-height:86px;max-width:80px;object-fit:contain}
     .head h1,.head h2,.head p{margin:2px 0}
-    .head h1{font-size:12px}
-    .head h2{font-size:11px}
+    .head h1{font-size:15px;overflow-wrap:anywhere}
+    .head h2{font-size:12px}
     table{width:100%;border-collapse:collapse}
     td,th{border:1px solid #000;padding:3px;text-align:center;vertical-align:middle;background:#fff;color:#000}
     th{font-weight:bold}
@@ -350,6 +358,7 @@ export function reportCardsDocument(
     .section{text-align:center;font-weight:bold;margin:8px 0 4px;padding:3px;background:#eee;border:1px solid #000}
     .info td{min-height:17px}
     .info .label{font-weight:bold;text-align:left}
+    .info tr:nth-child(3) td:not(.label){font-size:12px;font-weight:bold;overflow-wrap:anywhere}
     .cognitive{table-layout:fixed}
     .cognitive th{height:30px;padding:4px 2px}
     .cognitive td{min-height:22px;padding:4px 3px;overflow-wrap:anywhere}

@@ -4,7 +4,7 @@ import { authenticate, authorizeAdmin, authorizeTeacher } from '../middleware/au
 import { validate } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
 import { submitBroadsheetSchema, submitClassBroadsheetSchema, classBroadsheetActionSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
-import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, getBroadsheets, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
+import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, getBroadsheets, getClassBroadsheetReviews, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
 import { getTeacherRecordForUser } from '../services/accessService';
 import { getTeacherAssignments } from '../services/teacherService';
 
@@ -104,6 +104,11 @@ router.get('/full-preview', authenticate, async (req: Request, res: Response, ne
     const data = await getFullPrintableBroadsheet(req.query as any, teacher?.id);
     res.json({ success: true, data });
   } catch (error) { next(error); }
+});
+
+router.get('/class-review', authenticate, authorizeAdmin, async (_req: Request, res: Response, next: NextFunction) => {
+  try { res.json({ success: true, data: await getClassBroadsheetReviews() }); }
+  catch (error) { next(error); }
 });
 
 /**
