@@ -55,12 +55,12 @@ export async function enterScore(input: ScoreInput, enteredBy: string) {
   }
 
   const [{ data: submission, error: submissionError }, { data: currentResult, error: resultError }] = await Promise.all([
-    supabaseAdmin.from('broadsheet_submissions').select('status').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', term.session_id).eq('term_id', input.term_id).maybeSingle(),
+    supabaseAdmin.from('broadsheet_submissions').select('status, approval_revoked_at').eq('class_id', input.class_id).eq('subject_id', input.subject_id).eq('session_id', term.session_id).eq('term_id', input.term_id).maybeSingle(),
     supabaseAdmin.from('results').select('id, status').eq('student_id', input.student_id).eq('session_id', term.session_id).eq('term_id', input.term_id).maybeSingle(),
   ]);
   if (submissionError || resultError) throw new AppError('Unable to verify score editing workflow state', 500);
-  if (submission && ['submitted', 'approved'].includes(submission.status)) {
-    throw new ConflictError('This broadsheet is submitted or approved. It must be returned for correction before scores can be changed.');
+  if (submission?.approval_revoked_at || (submission && ['submitted', 'approved'].includes(submission.status))) {
+    throw new ConflictError('This broadsheet is submitted, approved, or approval-revoked. Teachers cannot edit these scores.');
   }
   if (currentResult && ['generated', 'reviewed', 'published'].includes(currentResult.status)) {
     throw new ConflictError('A generated result exists for this term. Use the authorized correction and regeneration workflow instead of editing this score directly.');

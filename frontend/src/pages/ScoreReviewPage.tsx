@@ -10,6 +10,7 @@ import { StatusBadge } from '../components/ui/Badge';
 import { LoadingContainer } from '../components/ui/Spinner';
 import { useAuth } from '../context/AuthContext';
 import { formatStudentName } from '../utils/studentName';
+import { formatDateTime } from '../utils/dateFormat';
 
 interface SessionWithTerms extends AcademicSession { terms?: Term[]; }
 interface ReviewRow {
@@ -24,7 +25,7 @@ interface BroadsheetData {
   class: { name: string }; subject: { name: string; code?: string | null };
   term: Term;
   class_teacher?: { status: string; display_name: string | null } | null;
-  broadsheet?: { status: string } | null;
+  broadsheet?: { status: string; approval_revoked_at?: string | null; approval_revocation_reason?: string | null } | null;
   students: Array<{ student: { id: string; admission_number: string; first_name: string; middle_name?: string | null; last_name: string }; score: ScoreRecord | null; score_status: string }>;
 }
 interface AuditLog { id: string; created_at: string; metadata?: { reason?: string }; old_value?: { value?: number }; new_value?: { value?: number }; user?: { email?: string } | null; }
@@ -59,7 +60,9 @@ export default function ScoreReviewPage() {
   const [value, setValue] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
-  const isSuperAdmin = (activeRole || user?.role) === 'super_admin';
+  const role = activeRole || user?.role;
+  const isSuperAdmin = role === 'super_admin';
+  const isAdmin = role === 'admin' || isSuperAdmin;
 
   const selectedSession = sessions.find((session) => session.id === sessionId);
   const terms = selectedSession?.terms || [];
@@ -149,9 +152,14 @@ export default function ScoreReviewPage() {
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue)) { showToast('error', 'Enter a valid score'); return; }
     setSaving(true);
-    const result = await call(`/score-review/scores/${correction.score.id}/correct`, { method: 'POST', body: { field, value: numericValue, reason: reason.trim(), expected_updated_at: correction.score.updated_at } });
+    const correctionPath = !isSuperAdmin && broadsheet?.broadsheet?.approval_revoked_at
+      ? 'revoked-broadsheet-correction'
+      : 'correct';
+    const result = await call(`/score-review/scores/${correction.score.id}/${correctionPath}`, { method: 'POST', body: { field, value: numericValue, reason: reason.trim(), expected_updated_at: correction.score.updated_at } });
     if (result.success) {
-      showToast('success', 'Score corrected. A permanent audit entry was created.');
+      showToast(result.data?.audit_logged === false ? 'warning' : 'success', result.data?.audit_logged === false
+        ? 'Score correction was saved, but the audit entry could not be confirmed.'
+        : 'Score corrected. A permanent audit entry was created.');
       setCorrection(null);
       if (selectedRow) await loadBroadsheet(selectedRow);
       await fetchOverview();
@@ -187,10 +195,10 @@ export default function ScoreReviewPage() {
           { key: 'student', header: 'Student', render: (item: any) => <button className="text-left font-medium text-blue-700 hover:underline" onClick={() => loadStudentReview(item.student.id)}>{formatStudentName(item.student)}<div className="text-xs text-gray-500">{item.student.admission_number}</div></button> },
           ...activeFields.map((activeField) => ({ key: activeField, header: activeField === 'test1' ? 'Test 1' : activeField === 'test2' ? 'Test 2' : activeField === 'test3' ? 'Test 3' : 'Exam', render: (item: any) => item.score ? String(item.score[activeField]) : 'Not entered' })),
           { key: 'total', header: 'Total', render: (item: any) => item.score ? item.score.total : '-' }, { key: 'state', header: 'State', render: (item: any) => <StatusBadge status={item.score_status === 'saved' ? 'completed' : item.score_status === 'missing' ? 'pending' : 'returned'} /> },
-          ...(isSuperAdmin ? [{ key: 'correct', header: '', render: (item: any) => item.score ? <Button size="sm" variant="outline" onClick={() => openCorrection(formatStudentName(item.student), item.score)}>Correct</Button> : '-' }] : []),
+          ...((isSuperAdmin || (isAdmin && Boolean(broadsheet.broadsheet?.approval_revoked_at))) ? [{ key: 'correct', header: '', render: (item: any) => item.score ? <Button size="sm" variant="outline" onClick={() => openCorrection(formatStudentName(item.student), item.score)}>Correct</Button> : '-' }] : []),
         ]} />
         {selectedStudentId && <div className="rounded border p-4 text-sm"><div className="mb-3">Individual live result: <strong>{formatStudentName(studentReview?.student || broadsheet.students.find((item) => item.student.id === selectedStudentId)?.student)}</strong>. {studentReview?.status === 'complete' ? 'All current assessment components are recorded.' : 'This is a provisional result; pending assessments are not treated as zero.'}</div>{studentReview?.subjects?.length ? <div className="grid gap-2">{studentReview.subjects.map((item: any) => <div className="flex flex-wrap items-center justify-between gap-2 rounded border p-2" key={item.subject?.id}><span className="font-medium">{item.subject?.name || 'Subject'}</span><span>Recorded subtotal: <strong>{item.provisional_total}</strong></span><span>{item.pending_fields?.length ? `Pending: ${item.pending_fields.map((field: string) => field === 'test1' ? 'Test 1' : field === 'test2' ? 'Test 2' : field === 'test3' ? 'Test 3' : 'Exam').join(', ')}` : `Final total: ${item.final_total}`}</span><StatusBadge status={item.status === 'complete' ? 'completed' : item.status === 'not_started' ? 'pending' : 'returned'} /></div>)}</div> : <span>Loading result preview...</span>}</div>}
-        <div><h3 className="mb-2 font-semibold">Recent correction history</h3>{auditLogs.length ? <div className="grid gap-2">{auditLogs.map((log) => <div key={log.id} className="rounded border p-3 text-sm"><strong>{log.user?.email || 'Super Admin'}</strong> changed {log.old_value?.value} to {log.new_value?.value}. {log.metadata?.reason && <span>Reason: {log.metadata.reason}</span>}<div className="text-xs text-gray-500">{new Date(log.created_at).toLocaleString()}</div></div>)}</div> : <p className="text-sm text-gray-500">No score corrections recorded yet.</p>}</div>
+        <div><h3 className="mb-2 font-semibold">Recent correction history</h3>{auditLogs.length ? <div className="grid gap-2">{auditLogs.map((log) => <div key={log.id} className="rounded border p-3 text-sm"><strong>{log.user?.email || 'Super Admin'}</strong> changed {log.old_value?.value} to {log.new_value?.value}. {log.metadata?.reason && <span>Reason: {log.metadata.reason}</span>}<div className="text-xs text-gray-500">{formatDateTime(log.created_at)}</div></div>)}</div> : <p className="text-sm text-gray-500">No score corrections recorded yet.</p>}</div>
       </div>}
     </Modal>
     <Modal open={!!correction} onClose={() => !saving && setCorrection(null)} title="Correct saved score" footer={<><Button variant="secondary" onClick={() => setCorrection(null)} disabled={saving}>Cancel</Button><Button onClick={submitCorrection} loading={saving}>Save correction</Button></>}>

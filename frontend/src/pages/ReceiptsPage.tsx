@@ -10,6 +10,7 @@ import Card from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/Badge';
 import '../styles/receipt.css';
 import { formatStudentName } from '../utils/studentName';
+import { formatDate } from '../utils/dateFormat';
 export default function ReceiptsPage() {
   const { call } = useApi();
   const { showToast } = useToast();
@@ -89,7 +90,7 @@ export default function ReceiptsPage() {
         <div class="print-receipt-grid">
           <div class="print-field">
             <span>Date</span>
-            <strong>${receipt.receipt_date}</strong>
+            <strong>${formatDate(receipt.receipt_date)}</strong>
           </div>
           <div class="print-field">
             <span>Student</span>
@@ -379,7 +380,7 @@ export default function ReceiptsPage() {
     {
       key: 'date',
       header: 'Date',
-      render: (receipt: Receipt) => receipt.receipt_date,
+      render: (receipt: Receipt) => formatDate(receipt.receipt_date),
     },
     {
       key: 'status',
@@ -495,7 +496,7 @@ export default function ReceiptsPage() {
               </div>
               <div className="receipt-row">
                 <span>Date:</span>
-                <strong>{selectedReceipt.receipt_date}</strong>
+                <strong>{formatDate(selectedReceipt.receipt_date)}</strong>
               </div>
               <div className="receipt-row">
                 <span>Student:</span>

@@ -7,6 +7,7 @@ import Table from '../components/ui/Table';
 import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import Card from '../components/ui/Card';
+import { formatDate } from '../utils/dateFormat';
 
 export default function CashbookPage() {
   const { call } = useApi();
@@ -82,7 +83,7 @@ export default function CashbookPage() {
     {
       key: 'date',
       header: 'Date',
-      render: (txn: CashbookTransaction) => txn.transaction_date,
+      render: (txn: CashbookTransaction) => formatDate(txn.transaction_date),
     },
     {
       key: 'particulars',

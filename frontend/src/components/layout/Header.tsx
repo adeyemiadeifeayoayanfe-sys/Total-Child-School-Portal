@@ -4,15 +4,12 @@ import { useAuth } from '../../context/AuthContext';
 import Button from '../ui/Button';
 import { Notification, UserRole } from '../../types';
 import { useApi } from '../../hooks/useApi';
+import { formatDateTime } from '../../utils/dateFormat';
 interface HeaderProps {
   onMenuClick: () => void;
 }
 function formatNotificationTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  return date.toLocaleString();
+  return formatDateTime(value, '');
 }
 export default function Header({ onMenuClick }: HeaderProps) {
   const { user, activeRole, setActiveRole, logout } = useAuth();

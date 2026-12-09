@@ -1,5 +1,6 @@
 ﻿import React, { useEffect, useState } from 'react';
 import { useApi } from '../hooks/useApi';
+import { formatDateTime } from '../utils/dateFormat';
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import { LoadingContainer } from '../components/ui/Spinner';
@@ -217,7 +218,7 @@ export default function AuditLogsPage() {
                   {filteredLogs.map((log) => (
                     <tr key={log.id}>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        {new Date(log.created_at).toLocaleString()}
+                        {formatDateTime(log.created_at)}
                       </td>
                       <td>
                         {log.user?.email || 'System'}

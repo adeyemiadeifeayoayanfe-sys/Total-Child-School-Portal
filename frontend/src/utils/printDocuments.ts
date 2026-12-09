@@ -1,5 +1,6 @@
 import { formatStudentName } from './studentName';
 import { resolveReportCardGrade } from './reportCardGrading';
+import { formatDate as formatDisplayDate } from './dateFormat';
 
 export interface GradeRule {
   grade: string;
@@ -61,9 +62,7 @@ const displayAcademicTerm = (value: unknown) => {
 };
 
 const formatReportDate = (value: unknown) => {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
-  const [year, month, day] = value.split('-');
-  return `${day}/${month}/${year}`;
+  return formatDisplayDate(value, '');
 };
 
 const getGradeRule = (value: unknown, rules: GradeRule[]) => {
@@ -299,17 +298,16 @@ export function reportCardDocument(
       </tr>
       <tr>
         <td class="label">Class Teacher's Name</td>
-        <td>${escapeHtml(report.class_teacher_name || '')}</td>
+        <td colspan="2">${escapeHtml(report.class_teacher_name || '')}</td>
         <td class="label">Signature</td>
-        <td></td>
-        <td class="label">Date</td><td></td>
+        <td colspan="2"></td>
       </tr>
       <tr>
         <td class="label">Head Teacher's Comment</td>
         <td colspan="5">${escapeHtml(assessment?.head_teacher_comment || '')}</td>
       </tr>
       <tr>
-        <td class="label">Head Teacher's Signature</td><td></td><td class="label">Date</td><td></td><td colspan="2"></td>
+        <td class="label">Head Teacher's Signature</td><td colspan="5"></td>
       </tr>
       <tr>
         <td class="label">Next Term's Fees</td>

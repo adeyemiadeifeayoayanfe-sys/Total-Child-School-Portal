@@ -1,6 +1,8 @@
 import { supabaseAdmin } from '../config/supabase';
-import { AppError, NotFoundError, ValidationError } from '../middleware/errorHandler';
+import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../middleware/errorHandler';
 import { calculateSubjectTotal } from '../utils/resultCalculations';
+import { canEditRevokedBroadsheet } from '../utils/broadsheetRevocation';
+import { logAudit } from '../utils/auditLogger';
 import { getClassTeacherResolutions } from './classTeacherService';
 
 export interface ScoreReviewFilters {
@@ -70,7 +72,7 @@ export async function getScoreReviewOverview(filters: ScoreReviewFilters) {
   const [enrollmentResult, scoreResult, submissionResult] = await Promise.all([
     classIds.length ? supabaseAdmin.from('enrollments').select('class_id, student_id').eq('session_id', sessionId).is('unenrolled_at', null).in('class_id', classIds) : Promise.resolve({ data: [], error: null }),
     subjectIds.length ? supabaseAdmin.from('scores').select('class_id, subject_id, student_id, test1, test2, test3, examination').eq('session_id', sessionId).eq('term_id', filters.term_id).in('class_id', classIds).in('subject_id', subjectIds) : Promise.resolve({ data: [], error: null }),
-    supabaseAdmin.from('broadsheet_submissions').select('id, class_id, subject_id, teacher_id, status, submitted_at').eq('session_id', sessionId).eq('term_id', filters.term_id),
+    supabaseAdmin.from('broadsheet_submissions').select('id, class_id, subject_id, teacher_id, status, submitted_at, approval_revoked_at').eq('session_id', sessionId).eq('term_id', filters.term_id),
   ]);
 
   if (enrollmentResult.error || scoreResult.error || submissionResult.error) {
@@ -203,4 +205,47 @@ export async function correctScoreAsSuperAdmin(scoreId: string, input: { field: 
     throw new AppError(message, 400);
   }
   return data;
+}
+
+export async function correctScoreOnRevokedBroadsheetAsAdmin(
+  scoreId: string,
+  input: { field: string; value: number; reason: string; expected_updated_at: string },
+  actorId: string,
+  actorRole: string,
+) {
+  const maxima: Record<string, number> = { test1: 20, test2: 20, test3: 20, examination: 40 };
+  const maximum = maxima[input.field];
+  if (maximum === undefined || !Number.isFinite(input.value) || input.value < 0 || input.value > maximum) {
+    throw new ValidationError('The score is outside the allowed range');
+  }
+  if (input.reason.trim().length < 5) throw new ValidationError('A meaningful correction reason is required');
+
+  const { data: score, error: scoreError } = await supabaseAdmin.from('scores').select('*').eq('id', scoreId).maybeSingle();
+  if (scoreError) throw new AppError('Unable to load the score for correction', 500);
+  if (!score) throw new NotFoundError('Score not found');
+  const { data: submission, error: submissionError } = await supabaseAdmin.from('broadsheet_submissions')
+    .select('id, status, approval_revoked_at').eq('class_id', score.class_id).eq('subject_id', score.subject_id)
+    .eq('session_id', score.session_id).eq('term_id', score.term_id).maybeSingle();
+  if (submissionError) throw new AppError('Unable to verify the revoked broadsheet state', 500);
+  if (!canEditRevokedBroadsheet(actorRole, submission?.status, submission?.approval_revoked_at)) {
+    throw new ForbiddenError('Administrators may edit scores only after Super Admin approval revocation');
+  }
+  if (score.updated_at !== input.expected_updated_at) throw new ConflictError('The score changed since it was loaded. Refresh and retry.');
+
+  const { data: updated, error: updateError } = await supabaseAdmin.from('scores').update({
+    [input.field]: input.value,
+    updated_by: actorId,
+  }).eq('id', scoreId).eq('updated_at', input.expected_updated_at).select().maybeSingle();
+  if (updateError) throw new AppError('Failed to save the score correction', 500);
+  if (!updated) throw new ConflictError('The score changed concurrently. Refresh and retry.');
+
+  const auditLogged = await logAudit(actorId, {
+    action: 'admin_revoked_broadsheet_score_corrected',
+    entity_type: 'score',
+    entity_id: scoreId,
+    old_value: { field: input.field, value: score[input.field] },
+    new_value: { field: input.field, value: input.value },
+    metadata: { reason: input.reason.trim(), class_id: score.class_id, subject_id: score.subject_id, session_id: score.session_id, term_id: score.term_id, submission_id: submission?.id },
+  });
+  return { ...updated, audit_logged: auditLogged };
 }

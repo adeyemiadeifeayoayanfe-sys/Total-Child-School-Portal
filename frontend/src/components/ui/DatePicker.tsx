@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatDate as formatDisplayDate } from '../../utils/dateFormat';
 
 interface DatePickerProps {
   value: string;
@@ -209,13 +210,7 @@ export default function DatePicker({
     }
   };
 
-  const displayValue = selectedDate
-    ? selectedDate.toLocaleDateString(undefined, {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      })
-    : '';
+  const displayValue = selectedDate ? formatDisplayDate(selectedDate, '') : '';
 
   return (
     <div
@@ -276,7 +271,7 @@ export default function DatePicker({
               className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition hover:bg-gray-50"
               aria-label="Previous month"
             >
-              ‹
+              â€¹
             </button>
 
             <div className="flex flex-1 gap-2">
@@ -313,7 +308,7 @@ export default function DatePicker({
               className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition hover:bg-gray-50"
               aria-label="Next month"
             >
-              ›
+              â€º
             </button>
           </div>
 
@@ -360,7 +355,7 @@ export default function DatePicker({
                       ? 'cursor-not-allowed opacity-40'
                       : '',
                   ].join(' ')}
-                  aria-label={date.toLocaleDateString()}
+                  aria-label={formatDisplayDate(date)}
                   aria-pressed={selected}
                 >
                   {date.getDate()}

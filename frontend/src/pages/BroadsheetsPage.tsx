@@ -9,6 +9,7 @@ import Modal from '../components/ui/Modal';
 import Card from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/Badge';
 import { broadsheetDocument, openPrintableDocument } from '../utils/printDocuments';
+import { formatDateTime } from '../utils/dateFormat';
 
 export default function BroadsheetsPage() {
   const { call } = useApi();
@@ -35,10 +36,13 @@ export default function BroadsheetsPage() {
   const [showSubjectsModal, setShowSubjectsModal] = useState(false);
   const [selectedClassReviewRow, setSelectedClassReviewRow] = useState<any>(null);
   const [classSubmissionReport, setClassSubmissionReport] = useState<any>(null);
+  const [revokeApprovalRow, setRevokeApprovalRow] = useState<any>(null);
+  const [revokeReason, setRevokeReason] = useState('');
 
   const role = activeRole || user?.role;
   const isTeacher = role === 'teacher';
   const isAdmin = role === 'admin' || role === 'super_admin';
+  const isSuperAdmin = role === 'super_admin';
 
   const fetchBroadsheets = useCallback(async () => {
     setLoading(true);
@@ -158,6 +162,27 @@ export default function BroadsheetsPage() {
     setSubmitting(false);
   };
 
+  const handleRevokeClassApproval = async () => {
+    if (!revokeApprovalRow || revokeReason.trim().length < 5) {
+      showToast('error', 'Enter a reason of at least five characters');
+      return;
+    }
+    setSubmitting(true);
+    const result = await call('/broadsheets/revoke-class-approval', {
+      method: 'POST',
+      body: { class_id: revokeApprovalRow.class_id, session_id: revokeApprovalRow.session_id, term_id: revokeApprovalRow.term_id, reason: revokeReason.trim() },
+    });
+    if (result.success && result.data) {
+      const { revoked = [], failed = [], audit_logged: auditLogged, notification_errors: notificationErrors = [] } = result.data;
+      showToast(failed.length || !auditLogged ? 'error' : 'success', `${revoked.length} approved subject(s) moved back to Admin review; ${failed.length} failed.${auditLogged ? '' : ' Audit logging failed.'}`);
+      if (notificationErrors.length) showToast('warning', 'Approval was revoked, but one or more notifications failed.');
+      setRevokeApprovalRow(null);
+      setRevokeReason('');
+      await fetchBroadsheets();
+    } else showToast('error', result.error || 'Unable to revoke broadsheet approval');
+    setSubmitting(false);
+  };
+
   const handleReturnBroadsheet = async () => {
     if (!selectedBroadsheet || !returnReason.trim()) {
       showToast('error', 'Please provide a reason for returning');
@@ -238,7 +263,7 @@ export default function BroadsheetsPage() {
       key: 'submitted_at',
       header: 'Submitted At',
       render: (broadsheet: BroadsheetSubmission) =>
-        broadsheet.submitted_at ? new Date(broadsheet.submitted_at).toLocaleString() : '—',
+        formatDateTime(broadsheet.submitted_at),
     },
     {
       key: 'actions',
@@ -277,6 +302,7 @@ export default function BroadsheetsPage() {
       <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setShowSubjectsModal(true); }}>Review Subjects</Button>
       {row.can_approve && <Button variant="success" size="sm" loading={submitting} onClick={() => { setClassApprovalRow(row); setClassApprovalReport(null); }}>Approve Submitted Subjects ({row.eligible_approval_count})</Button>}
       {row.can_return && <Button variant="secondary" size="sm" onClick={() => { setSelectedClassReviewRow(row); setSelectedBroadsheet(row.representative); setReturnWholeClass(true); setShowReturnModal(true); }}>Return Submitted Subjects ({row.eligible_return_count})</Button>}
+      {isSuperAdmin && row.can_revoke_approval && <Button variant="danger" size="sm" onClick={() => { setRevokeApprovalRow(row); setRevokeReason(''); }}>Revoke Approval</Button>}
     </div> },
   ];
 
@@ -360,6 +386,9 @@ export default function BroadsheetsPage() {
           </div>)}
           {!selectedClassReviewRow?.subjects?.length && <p className="text-sm text-gray-600">No active subject assignments were found for this class and session.</p>}
         </div>
+      </Modal>
+      <Modal open={!!revokeApprovalRow} onClose={() => !submitting && setRevokeApprovalRow(null)} title="Revoke Class Broadsheet Approval" size="sm" footer={<><Button variant="secondary" onClick={() => setRevokeApprovalRow(null)} disabled={submitting}>Cancel</Button><Button variant="danger" onClick={handleRevokeClassApproval} loading={submitting}>Revoke Approval</Button></>}>
+        <div className="grid gap-4 text-sm"><p>This moves currently approved subject sheets back to Admin review. Scores and report-card completion data are preserved. Result generation will be blocked until the class broadsheet is approved again.</p><label><span className="form-label">Reason for revocation</span><textarea className="form-textarea" rows={4} value={revokeReason} onChange={(event) => setRevokeReason(event.target.value)} placeholder="Explain why approval is being revoked." /></label></div>
       </Modal>
       <Modal open={!!classSubmissionReport} onClose={() => setClassSubmissionReport(null)} title="Class Submission Report" size="md">
         {classSubmissionReport && <div className="space-y-3 text-sm">

@@ -6,6 +6,7 @@ import Button from '../components/ui/Button';
 import Table from '../components/ui/Table';
 import { StatusBadge } from '../components/ui/Badge';
 import { formatStudentName } from '../utils/studentName';
+import { formatDate } from '../utils/dateFormat';
 type Child = {
   id: string;
   admission_number: string;
@@ -193,7 +194,7 @@ export default function ParentChildrenPage() {
     {
       key: 'date',
       header: 'Date',
-      render: (item: Attendance) => item.attendance_date,
+      render: (item: Attendance) => formatDate(item.attendance_date),
     },
     {
       key: 'status',

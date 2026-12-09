@@ -1,10 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabaseAdmin } from '../config/supabase';
-import { authenticate, authorizeAdmin, authorizeTeacher } from '../middleware/auth';
+import { authenticate, authorizeAdmin, authorizeSuperAdmin, authorizeTeacher } from '../middleware/auth';
 import { validate } from '../middleware/validation';
 import { AppError, NotFoundError, ForbiddenError } from '../middleware/errorHandler';
-import { submitBroadsheetSchema, submitClassBroadsheetSchema, classBroadsheetActionSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
-import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, getBroadsheets, getClassBroadsheetReviews, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
+import { submitBroadsheetSchema, submitClassBroadsheetSchema, classBroadsheetActionSchema, revokeClassBroadsheetSchema, returnBroadsheetSchema, approveBroadsheetSchema } from '../validators/broadsheet';
+import { submitBroadsheet, submitClassBroadsheet, returnClassBroadsheet, approveClassBroadsheet, revokeClassBroadsheetApproval, getBroadsheets, getClassBroadsheetReviews, getBroadsheetById, getPrintableBroadsheet, getBroadsheetPreview, getFullPrintableBroadsheet, checkAllBroadsheetsSubmitted } from '../services/broadsheetService';
 import { getTeacherRecordForUser } from '../services/accessService';
 import { getTeacherAssignments } from '../services/teacherService';
 
@@ -171,6 +171,15 @@ router.post('/submit-class', authenticate, authorizeTeacher, validate(submitClas
 router.post('/approve-class', authenticate, authorizeAdmin, validate(classBroadsheetActionSchema), async (req: Request, res: Response, next: NextFunction) => {
   try { res.json({ success: true, data: await approveClassBroadsheet(req.body, req.authUserId!) }); }
   catch (error) { next(error); }
+});
+
+router.post('/revoke-class-approval', authenticate, authorizeSuperAdmin, validate(revokeClassBroadsheetSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { class_id, session_id, term_id, reason } = req.body;
+    const actorRole = req.user?.roles?.includes('super_admin') ? 'super_admin' : req.user!.role;
+    const data = await revokeClassBroadsheetApproval({ class_id, session_id, term_id }, reason, req.authUserId!, actorRole);
+    res.json({ success: true, data });
+  } catch (error) { next(error); }
 });
 
 router.post('/return-class', authenticate, authorizeAdmin, validate(classBroadsheetActionSchema.extend({ return_reason: returnBroadsheetSchema.shape.return_reason })), async (req: Request, res: Response, next: NextFunction) => {

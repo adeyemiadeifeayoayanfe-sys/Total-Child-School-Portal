@@ -10,6 +10,7 @@ import Card from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/Badge';
 import { LoadingContainer } from '../components/ui/Spinner';
 import { formatStudentName } from '../utils/studentName';
+import { formatDate } from '../utils/dateFormat';
 
 export default function AttendancePage() {
   const { call } = useApi();
@@ -144,7 +145,7 @@ export default function AttendancePage() {
     {
       key: 'date',
       header: 'Date',
-      render: (record: Attendance) => record.attendance_date,
+      render: (record: Attendance) => formatDate(record.attendance_date),
     },
     {
       key: 'status',
@@ -165,12 +166,7 @@ export default function AttendancePage() {
           <div>
             <h1 className="page-title">Take Attendance</h1>
             <p className="page-description">
-              Mark attendance for {new Date(attendanceDate).toLocaleDateString('en-US', {
-                weekday: 'long',
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-              })}
+              Mark attendance for {formatDate(attendanceDate)}
             </p>
           </div>
           <div className="page-actions">
@@ -274,11 +270,7 @@ export default function AttendancePage() {
 
         {selectedClass && (
           <Card 
-            title={`Attendance for ${new Date(attendanceDate).toLocaleDateString('en-US', {
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-            })}`}
+            title={`Attendance for ${formatDate(attendanceDate)}`}
           >
             <Table
               columns={columns}

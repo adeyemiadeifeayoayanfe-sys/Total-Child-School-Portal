@@ -107,3 +107,10 @@ test('individual and class exports share the same report-card page renderer', ()
   assert.equal((group.match(/class="report-card"/g) || []).length, 2);
   assert.equal((group.match(/PROGRESS REPORT SHEET/g) || []).length, 2);
 });
+
+test('bottom signature rows omit date fields and provide more class-teacher name space', () => {
+  const html = reportCardDocument(report, rules);
+  const bottom = html.slice(html.indexOf('<table class="comments">'), html.indexOf('</table>', html.indexOf('<table class="comments">')) + 8);
+  assert.doesNotMatch(bottom, /<td class="label">Date<\/td>/);
+  assert.match(bottom, /Class Teacher's Name<\/td>\s*<td colspan="2">/);
+});

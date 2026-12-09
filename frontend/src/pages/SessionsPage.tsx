@@ -9,6 +9,7 @@ import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import Card from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/Badge';
+import { formatDate as formatDisplayDate } from '../utils/dateFormat';
 
 interface SessionWithTerms extends AcademicSession {
   terms?: Array<{
@@ -143,13 +144,7 @@ export default function SessionsPage() {
   };
 
   const formatDate = (date: string) => {
-    if (!date) return '—';
-
-    return new Date(`${date}T00:00:00`).toLocaleDateString('en-NG', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
+    return formatDisplayDate(date, '');
   };
 
   const getTermCount = (session: SessionWithTerms) => {

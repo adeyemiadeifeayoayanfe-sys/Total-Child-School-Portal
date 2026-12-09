@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate, authorizeAdmin, authorizeSuperAdmin } from '../middleware/auth';
 import { validate } from '../middleware/validation';
 import { correctScoreSchema } from '../validators/scoreReview';
-import { correctScoreAsSuperAdmin, getLiveStudentResultReview, getScoreReviewBroadsheet, getScoreReviewOverview, getScoreReviewStudent } from '../services/scoreReviewService';
+import { correctScoreAsSuperAdmin, correctScoreOnRevokedBroadsheetAsAdmin, getLiveStudentResultReview, getScoreReviewBroadsheet, getScoreReviewOverview, getScoreReviewStudent } from '../services/scoreReviewService';
 
 const router = Router();
 
@@ -39,6 +39,13 @@ router.get('/student/:studentId/result-preview', async (req: Request, res: Respo
 router.post('/scores/:id/correct', authorizeSuperAdmin, validate(correctScoreSchema), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = await correctScoreAsSuperAdmin(req.params.id, req.body, req.authUserId!);
+    res.json({ success: true, data });
+  } catch (error) { next(error); }
+});
+
+router.post('/scores/:id/revoked-broadsheet-correction', validate(correctScoreSchema), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await correctScoreOnRevokedBroadsheetAsAdmin(req.params.id, req.body, req.authUserId!, req.user!.role);
     res.json({ success: true, data });
   } catch (error) { next(error); }
 });

@@ -111,6 +111,13 @@ router.put(
       if (existingError || !existing) {
         throw new NotFoundError('Score not found');
       }
+      const { data: submission, error: submissionError } = await supabaseAdmin.from('broadsheet_submissions')
+        .select('status, approval_revoked_at').eq('class_id', existing.class_id).eq('subject_id', existing.subject_id)
+        .eq('session_id', existing.session_id).eq('term_id', existing.term_id).maybeSingle();
+      if (submissionError) throw new AppError('Unable to verify broadsheet editing permissions', 500);
+      if (submission?.approval_revoked_at || (submission && ['submitted', 'approved'].includes(submission.status))) {
+        throw new ForbiddenError('Teachers cannot edit scores in a submitted, approved, or approval-revoked broadsheet');
+      }
       const { data: term, error: termError } = await supabaseAdmin
         .from('terms')
         .select('assessment_stage, session_id')

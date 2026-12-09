@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useApi } from '../hooks/useApi';
+import { formatDateTime } from '../utils/dateFormat';
 import { useAuth } from '../context/AuthContext';
 import { Announcement, AnnouncementAudience } from '../types';
 import Card from '../components/ui/Card';
@@ -21,10 +22,7 @@ const audienceDescriptions: Record<AnnouncementAudience, string> = {
 };
 function formatDate(value: string | null) {
   if (!value) return 'Not published';
-  return new Date(value).toLocaleString('en-NG', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  return formatDateTime(value, 'Not published');
 }
 function getAudienceLabel(audience: AnnouncementAudience) {
   return audienceLabels[audience] || audience;

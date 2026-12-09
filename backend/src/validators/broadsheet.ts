@@ -19,6 +19,10 @@ export const classBroadsheetActionSchema = z.object({
   term_id: z.string().uuid('Invalid term ID'),
 });
 
+export const revokeClassBroadsheetSchema = classBroadsheetActionSchema.extend({
+  reason: z.string().trim().min(5, 'A meaningful revocation reason is required').max(1000),
+});
+
 export const returnBroadsheetSchema = z.object({
   return_reason: z.string().min(1, 'Return reason is required'),
 });

@@ -6,6 +6,7 @@ import { ensureTeacherAssignedToClass, ensureTeacherAssignedToSubject, getTeache
 import { calculateSubjectTotal } from '../utils/resultCalculations';
 import { getClassBroadsheetStatus, planClassSubmissionRetry, planClassBroadsheetActions, getUnapprovedSubjectIds } from '../utils/classBroadsheetState';
 import { getTeacherIdentities } from './classTeacherService';
+import { buildApprovalRevocationUpdate, canRevokeBroadsheetApproval } from '../utils/broadsheetRevocation';
 
 async function attachTeacherProfiles<T extends { teacher_id?: string }>(rows: T[]) {
   const identities = await getTeacherIdentities(rows.map((row) => row.teacher_id || ''));
@@ -86,6 +87,9 @@ export async function submitBroadsheet(
   if (existingError) throw new AppError('Failed to check the existing broadsheet submission', 500);
 
   if (existing) {
+    if (existing.approval_revoked_at) {
+      throw new ForbiddenError('A Super Admin revoked approval. Only Admin users may correct this broadsheet before it is approved again.');
+    }
     if (existing.status === 'approved') {
       throw new ConflictError('This broadsheet has already been approved');
     }
@@ -342,6 +346,9 @@ export async function approveBroadsheet(
       status: 'approved',
       approved_at: new Date().toISOString(),
       approved_by: approvedBy,
+      approval_revoked_at: null,
+      approval_revoked_by: null,
+      approval_revocation_reason: null,
     })
     .eq('id', broadsheetId)
     .eq('status', 'submitted')
@@ -390,7 +397,7 @@ async function loadClassSubmissionContext(input: { class_id: string; session_id:
     .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
   if (assignedError) throw new AppError('Failed to load class subjects for approval', 500);
   if (!assigned?.length) throw new ValidationError('No active subjects are assigned to this class');
-  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, subject_id, status, teacher_id, submitted_at, approved_at, returned_at')
+  const { data: sheets, error } = await supabaseAdmin.from('broadsheet_submissions').select('id, subject_id, status, teacher_id, submitted_at, approved_at, returned_at, approval_revoked_at')
     .eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id);
   if (error) throw new AppError('Failed to load the complete class submission', 500);
   const subjectIds = assigned.map((item: any) => item.subject_id);
@@ -459,6 +466,71 @@ export async function approveClassBroadsheet(input: { class_id: string; session_
   return { class_id: input.class_id, session_id: input.session_id, term_id: input.term_id, class_status: classStatus, approved_subjects: approved, already_approved: plan.alreadyApproved, excluded: plan.approvalExcluded, failed, audit_failed_subject_ids: auditFailures, audit_logged: auditLogged, notification_errors: notificationErrors };
 }
 
+export async function revokeClassBroadsheetApproval(
+  input: { class_id: string; session_id: string; term_id: string },
+  reason: string,
+  revokedBy: string,
+  actorRole: string,
+) {
+  if (!canRevokeBroadsheetApproval(actorRole, 'approved')) {
+    throw new ForbiddenError('Only a Super Admin can revoke broadsheet approval');
+  }
+  const { data: term, error: termError } = await supabaseAdmin.from('terms').select('id, session_id')
+    .eq('id', input.term_id).eq('session_id', input.session_id).maybeSingle();
+  if (termError) throw new AppError('Failed to verify the class broadsheet term', 500);
+  if (!term) throw new ValidationError('The selected term does not belong to this academic session');
+
+  const { data: assignments, error: assignmentError } = await supabaseAdmin.from('class_subject_assignments')
+    .select('subject_id').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('is_active', true);
+  if (assignmentError) throw new AppError('Failed to load active class subjects for approval revocation', 500);
+  const subjectIds = [...new Set((assignments || []).map((item: any) => item.subject_id))];
+  if (!subjectIds.length) throw new ValidationError('No active subjects are assigned to this class');
+
+  const { data: approvedSheets, error: sheetError } = await supabaseAdmin.from('broadsheet_submissions')
+    .select('*').eq('class_id', input.class_id).eq('session_id', input.session_id).eq('term_id', input.term_id)
+    .in('subject_id', subjectIds).eq('status', 'approved');
+  if (sheetError) throw new AppError('Failed to load approved class broadsheets', 500);
+  if (!approvedSheets?.length) throw new ConflictError('There are no approved class broadsheets to revoke');
+
+  const revokedAt = new Date().toISOString();
+  const revoked: any[] = [];
+  const failed: Array<{ submission_id: string; subject_id: string; reason: string }> = [];
+  for (const sheet of approvedSheets) {
+    if (!canRevokeBroadsheetApproval(actorRole, sheet.status)) continue;
+    const { data: updated, error } = await supabaseAdmin.from('broadsheet_submissions')
+      .update(buildApprovalRevocationUpdate(revokedBy, reason, revokedAt))
+      .eq('id', sheet.id).eq('status', 'approved').select().maybeSingle();
+    if (error) {
+      failed.push({ submission_id: sheet.id, subject_id: sheet.subject_id, reason: 'Unable to revoke approval due to a database error' });
+    } else if (!updated) {
+      failed.push({ submission_id: sheet.id, subject_id: sheet.subject_id, reason: 'The broadsheet changed concurrently; refresh and retry' });
+    } else {
+      revoked.push({ submission_id: sheet.id, subject_id: sheet.subject_id, teacher_id: sheet.teacher_id });
+    }
+  }
+
+  const auditLogged = await logAudit(revokedBy, {
+    action: 'class_broadsheet_approval_revoked',
+    entity_type: 'class_broadsheet',
+    entity_id: input.class_id,
+    old_value: { submissions: approvedSheets.map((sheet: any) => ({ id: sheet.id, subject_id: sheet.subject_id, status: sheet.status, approved_at: sheet.approved_at, approved_by: sheet.approved_by })) },
+    new_value: { revoked_submission_ids: revoked.map((sheet) => sheet.submission_id), status: 'submitted' },
+    metadata: { session_id: input.session_id, term_id: input.term_id, revoked_at: revokedAt, reason, failed, outcome: failed.length ? 'partial' : 'revoked' },
+  });
+  const notificationErrors = await notifyClassSubmissionTeachers(revoked, 'Class Broadsheet Approval Revoked', `A Super Admin revoked class broadsheet approval. Reason: ${reason}`, 'warning');
+  return {
+    class_id: input.class_id,
+    session_id: input.session_id,
+    term_id: input.term_id,
+    revoked_at: revokedAt,
+    revoked,
+    already_not_approved: [],
+    failed,
+    audit_logged: auditLogged,
+    notification_errors: notificationErrors,
+  };
+}
+
 export async function returnClassBroadsheet(input: { class_id: string; session_id: string; term_id: string }, returnReason: string, returnedBy: string) {
   const { assigned, subjectIds, sheets, studentIds, scores } = await loadClassSubmissionContext(input, false);
   const subjects = (assigned as any[]).map((item) => ({ subject_id: item.subject_id, subject_name: item.subject?.name || item.subject_id }));
@@ -467,6 +539,11 @@ export async function returnClassBroadsheet(input: { class_id: string; session_i
   const failed: Array<{ subject_id: string; subject_name: string; reason: string }> = [];
   const auditFailures: string[] = [];
   for (const candidate of plan.returnCandidates) {
+    const submission = sheets.find((sheet: any) => sheet.id === candidate.submission_id);
+    if (submission?.approval_revoked_at) {
+      failed.push({ subject_id: candidate.subject_id, subject_name: candidate.subject_name, reason: 'Approval-revoked broadsheets require Admin correction and cannot be returned to teachers' });
+      continue;
+    }
     try {
       const updated = await returnBroadsheet(candidate.submission_id, returnReason, returnedBy, false);
       returned.push({ subject_id: candidate.subject_id, submission_id: candidate.submission_id });
@@ -621,7 +698,7 @@ export async function getClassBroadsheetReviews() {
         status: submission?.status || 'missing',
         submission,
         can_approve: approvalCandidateIds.has(subject.subject_id),
-        can_return: returnCandidateIds.has(subject.subject_id),
+        can_return: returnCandidateIds.has(subject.subject_id) && !submission?.approval_revoked_at,
         approval_exclusion_reason: approvalReasons.get(subject.subject_id) || null,
       };
     });
@@ -632,6 +709,7 @@ export async function getClassBroadsheetReviews() {
       status: getClassBroadsheetStatus(activeSubjectIds, group.sheets),
       can_approve: subjects.some((subject: any) => subject.can_approve),
       can_return: subjects.some((subject: any) => subject.can_return),
+      can_revoke_approval: subjects.some((subject: any) => subject.status === 'approved'),
       eligible_approval_count: plan.approvalCandidates.length,
       eligible_return_count: plan.returnCandidates.length,
       already_approved_count: plan.alreadyApproved.length,
